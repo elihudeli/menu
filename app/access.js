@@ -101,7 +101,7 @@ const ACT_PERM = {
 // эти действия ничего не меняют в базе — их можно делать, даже когда программа у другого
 const NONMUT = new Set(['mxShift', 'delivNews', 'mxSet', 'rolePreview', 'asExit', 'dselAll', 'addrNewsOk', 'dselClear', 'dcToggle', 'dcAll', 'devicesLoad', 'devBlock', 'devPerms', 'setLang', 'setTheme', 'setZoom', 'theme', 'cloudBackupsLoad', 'cloudBackupNow', 'installerDialog', 'courierLink', 'copyCourier', 'courierBase', 'exportDelivery', 'labels', 'exportPacking', 'exportBoth', 'pdgPng', 'printPage', 'printPacking', 'menuPrint',
   'menuPrintAll', 'menuPdf', 'exportClients', 'clientsTemplate', 'exportJson', 'exportXlsx', 'openFolder', 'backupNow', 'makeInstaller', 'aiEditKey',
-  'openMenuFiles', 'cloudSave', 'cloudSwitch', 'cloudForget', 'cloudForce', 'cloudOff', 'aiPick', 'gtFmt', 'gtSel', 'mcRec', 'cloudPublish']);
+  'openMenuFiles', 'cloudSave', 'cloudSwitch', 'cloudForget', 'selfLeave', 'cloudForce', 'cloudOff', 'aiPick', 'gtFmt', 'gtSel', 'mcRec', 'cloudPublish']);
 const BIND_PERM = {
   tagIn: 'clients.edit', ctagIn: 'couriers', dcour: 'couriers.assign', noCourName: 'couriers.list', yandexMaps: 'couriers', sceneHide: 'roles', progKitchen: 'admin.lists',
   holDefault: 'admin.lists', holName: 'admin.lists', holAll: 'admin.lists',
@@ -217,6 +217,12 @@ const ACCESS_ACT = {
       try { S.sync = await api('POST', '/api/sync/config', JSON.stringify({ repo: d.v })); addLog(`Облако сменено: ${d.v}`, 'admin'); toast('Облако: ' + d.v, 'ok'); }
       catch (e) { toast('Не удалось: ' + e.message, 'bad', 10000); }
       S.cloudBusy = false; render();
+    }),
+  selfLeave: () => confirmBox('Удалиться из программы', `Ваши изменения уйдут в облако, программа освободится, вы пропадёте из списка устройств,
+      а с этого устройства сотрутся база клиентов, копии и ключи. <b>Это не блокировка</b> — вернуться можно по новому установщику или ссылке от управляющей.`,
+    'Удалиться', async () => {
+      try { const st = await api('POST', '/api/sync/leave', '{}'); if (st.mode === 'left') showBlocked(true); }
+      catch (e) { toast('Не удалось: ' + e.message, 'bad', 12000); }
     }),
   cloudForget: d => confirmBox('Убрать облако из списка', `Убрать <b>${esc(d.v)}</b> из запомненных облаков? Ключ от него на этом компьютере удалится. Само хранилище на GitHub не трогается.`,
     'Убрать', async () => {
@@ -519,6 +525,7 @@ async function syncTick() {
   const prev = S.sync;
   S.sync = st;
   if (st.mode === 'blocked') { showBlocked(); return; }
+  showOffice(st.connected ? String(st.repo || '').split('/')[0] : '');
   if (st.pulled !== (prev ? prev.pulled : 0) && !dirty) await reloadFromServer(); // и первая база, пришедшая до первой проверки окна
   if (st.needMerge) await syncMerge(st.needMerge);
   pinCheck();
@@ -548,14 +555,36 @@ function showNews(n) {
     goText: 'Понятно', go: (_b, close) => { lsSet(key, n.id); close(); } });
 }
 // устройство заблокировала управляющая — программа закрыта, база и ключи на нём уже стёрты
-function showBlocked() {
+// какая база открыта — в заголовке окна и под логотипом: две программы (два офиса) на одном компьютере не перепутать
+function showOffice(org) {
+  if (org === S.office || $('#blockedScreen')) return;
+  S.office = org;
+  document.title = org ? `Ели-Худели · ${org}` : 'Ели-Худели · Офис';
+  const logo = $('.side-logo');
+  if (!logo) return;
+  let el = $('#sideOffice');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'sideOffice';
+    el.setAttribute('data-notr', '');
+    el.className = 'muted small';
+    el.style.cssText = 'text-align:center;margin:-4px 0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    logo.after(el);
+  }
+  el.textContent = org;
+  el.title = 'Облако (база): ' + org;
+}
+function showBlocked(left = false) {
   if ($('#blockedScreen')) return;
   db = normalize({});
   dirty = false;
   document.body.innerHTML = `<div id="blockedScreen" class="blocked-screen"><div class="blocked-box"><div class="blocked-ico">!</div>
-    <h1>Доступ закрыт</h1><p>Управляющая закрыла доступ к программе на этом устройстве. Данные клиентов и ключи с него удалены.</p>
-    <p class="muted">Если это ошибка — обратитесь к управляющей.</p></div></div>`;
+    ${left ? `<h1>Вы удалились из программы</h1><p>Ваши изменения отправлены в облако, данные клиентов и ключи с этого устройства удалены. Окно можно закрыть.</p>
+    <p class="muted">Это не блокировка: чтобы вернуться, попросите у управляющей новый установщик или ссылку.</p>`
+    : `<h1>Доступ закрыт</h1><p>Управляющая закрыла доступ к программе на этом устройстве. Данные клиентов и ключи с него удалены.</p>
+    <p class="muted">Если это ошибка — обратитесь к управляющей.</p>`}</div></div>`;
 }
+const leaveBtn = () => ((S.sync || {}).connected ? '<button class="btn btn-red" data-act="selfLeave" title="Стереть программу с этого устройства и выйти из общей базы — без блокировки">Удалиться из программы</button>' : '');
 
 /* ---------------------------------------------------------------- PIN-код входа: один на устройство.
    Задаёт управляющая в журнале (хранится в базе) или вписывается в установщик. PIN из журнала главнее; пустой — PIN убран. */
@@ -914,7 +943,7 @@ function viewCloud() {
       <div class="actions">${st.mode === 'owner' ? '<button class="btn" data-act="cloudRelease">Освободить программу</button>' : ''}
         ${st.mode === 'viewer' && !st.holder ? '<button class="btn btn-green" data-act="cloudTake">Взять программу</button>' : ''}
         ${forceOk() ? '<button class="btn btn-red" data-act="cloudForce" title="Забрать программу себе сразу, не дожидаясь, пока он закроет">⚡ Принудительно освободить базу</button>' : ''}
-        ${st.connected ? '<button class="btn" data-act="cloudNow">↻ Проверить сейчас</button><button class="btn" data-act="cloudUpdate">Проверить обновление программы</button>' : ''}</div></div>
+        ${st.connected ? '<button class="btn" data-act="cloudNow">↻ Проверить сейчас</button><button class="btn" data-act="cloudUpdate">Проверить обновление программы</button>' : ''}${leaveBtn()}</div></div>
     ${hiddenViews().length ? `<div class="card"><h2>Скрытые вкладки</h2><div class="muted small" style="margin-bottom:8px">скрываются правой кнопкой мыши по вкладке слева</div>
       ${hiddenViews().map(v => `<div class="dl-sum-row">${esc(TAB_NAMES[v] || v)}<button class="btn btn-sm" data-act="showTab" data-v="${esc(v)}">Показать</button></div>`).join('')}</div>` : ''}
     ${can('cloud') ? `<div class="card"><h2>Подключение к GitHub</h2>
@@ -1009,7 +1038,7 @@ function viewMine() {
         <div class="mine-act">${tel ? `<a class="btn btn-sm btn-green" href="tel:${esc(tel)}">${esc(phoneShort(r.cl.phone))}</a>` : ''}
           ${map ? `<a class="btn btn-sm" href="${esc(map)}" target="_blank" rel="noopener">Карта</a>` : ''}</div></div></div>`;
   }).join('');
-  return `${document.body.classList.contains('solo') ? `<details class="phone-set" ${S.psOpen ? 'open' : ''} ontoggle="S.psOpen = this.open"><summary>Язык, фон и масштаб</summary>${phoneTools()}</details>` : ''}<div class="page-head"><h1>Мои доставки</h1><div class="sub">${cour && cour === operator() ? esc(cour) + ' · ' : ''}${esc(fmtLong(D))}</div></div>
+  return `${document.body.classList.contains('solo') ? `<details class="phone-set" ${S.psOpen ? 'open' : ''} ontoggle="S.psOpen = this.open"><summary>Язык, фон и масштаб</summary>${phoneTools()}<div class="actions">${leaveBtn()}</div></details>` : ''}<div class="page-head"><h1>Мои доставки</h1><div class="sub">${cour && cour === operator() ? esc(cour) + ' · ' : ''}${esc(fmtLong(D))}</div></div>
     ${db.lists.couriers.includes(operator()) ? '' : `<div class="row" style="margin-bottom:10px"><span class="muted">Курьер:</span>
       <select class="input" data-bind="mineCour" style="max-width:220px"><option value="">— выберите —</option>${opts(db.lists.couriers, cour)}</select></div>`}
     <div class="chips" style="margin-bottom:8px">${[[0, 'Сегодня'], [1, 'Завтра']].map(([v, l]) => `<button class="${(S.mineDay || 0) === v ? 'on' : ''}" data-act="mineDay" data-v="${v}">${l}</button>`).join('')}</div>
