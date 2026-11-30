@@ -921,6 +921,15 @@ function menuSiteCard() {
     <div class="actions"><button class="btn btn-green" data-act="menuSitePublish" ${S.msBusy ? 'disabled' : ''}>${S.msBusy ? 'Выкладываю…' : 'Выложить страницу меню'}</button></div>
     ${guide('Как перенести или подключить страницу меню — пошагово', GUIDE_MENU)}</div>`;
 }
+// «Номер программы» — трёхзначное число этой публикации (у всех одинаковое — программа актуальная), «Версия» — сколько раз публиковали
+let RELEASE_INFO = null;
+fetch('release.json', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(j => { RELEASE_INFO = j || false; }).catch(() => { RELEASE_INFO = false; });
+const releaseKv = () => {
+  const r = RELEASE_INFO;
+  return r ? `<b>Номер программы</b><span><b style="font-size:1.15em;letter-spacing:.08em">${esc(r.code || '—')}</b></span>
+    <b>Версия программы</b><span>${esc(r.no || '—')} · опубликована ${esc(fmtStamp(r.at || ''))}${r.note ? ` · «${esc(r.note)}»` : ''}</span>`
+    : '<b>Номер программы</b><span class="muted">появится после первой публикации («Опубликовать»)</span>';
+};
 function viewCloud() {
   const st = S.sync || {};
   const ago = s => (s == null ? '' : s < 60 ? `${s} сек назад` : `${Math.round(s / 60)} мин назад`);
@@ -937,7 +946,7 @@ function viewCloud() {
   ${isPhone() ? `<div class="card"><h2>Язык, фон и масштаб</h2>${phoneTools()}</div>` : pinFreqField() ? `<div class="card"><h2>PIN-код входа</h2><div class="form">${pinFreqField()}</div></div>` : ''}
   <div class="grid2">
     <div class="card"><h2>Сейчас</h2>${state}
-      <div class="kv mt"><b>Вы</b><span>${esc(operator() || '—')}${operator() === roleName() ? '' : ' · ' + esc(roleName())}${st.me ? ` · ${esc(st.me.pc)}` : ''}</span>
+      <div class="kv mt">${releaseKv()}<b>Вы</b><span>${esc(operator() || '—')}${operator() === roleName() ? '' : ' · ' + esc(roleName())}${st.me ? ` · ${esc(st.me.pc)}` : ''}</span>
         ${st.connected ? `<b>Хранилище</b><span>${esc(st.repo || '')}</span><b>Версия базы</b><span>${st.rev || 0}${st.dirty ? ' · есть неотправленные изменения' : ''}</span>
         <b>Последняя отправка</b><span>${st.lastSync ? fmtStamp(st.lastSync) : '—'}</span>` : ''}</div>
       <div class="actions">${st.mode === 'owner' ? '<button class="btn" data-act="cloudRelease">Освободить программу</button>' : ''}
