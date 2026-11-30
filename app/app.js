@@ -366,15 +366,65 @@ function orderDaysText(o) {
   if (o.dayMode === 'even') return 'чётные числа';
   if (o.dayMode === 'odd') return 'нечётные числа';
   if (o.dayMode === 'custom') return 'индивидуально';
-  return wdText(o.weekdays);
+  return wdText(delWd(o.weekdays || [1, 1, 1, 1, 1, 1, 1], o.time)); // в заказе — дни готовки, показываем дни доставки
 }
 // Смены доставки: по умолчанию — смена заказа (o.time). Можно задать по дню недели (o.wdTimes[0..6]) и по дате (o.dayTimes['ГГГГ-ММ-ДД']):
-// 'утро' | 'вечер' | 'both' (2 пакета: утро и вечер) | 'one' (2 пакета вместе, в смену заказа). Каждый пакет — один день программы.
+// 'утро' | 'вечер' | 'both' (2 пакета: утро и вечер) | 'one' (2 пакета вместе, в смену заказа) | 'none' (в этот день не готовим).
+// Каждый пакет — один день программы.
 function packetsOn(o, d) {
   if (!o.dayTimes && !o.wdTimes) return [o.time];
   const v = (o.dayTimes && o.dayTimes[isoOf(d)]) || (o.wdTimes && o.wdTimes[wdOf(d)]) || '';
-  return v === 'both' ? ['утро', 'вечер'] : v === 'one' ? [o.time, o.time] : v === 'утро' || v === 'вечер' ? [v] : [o.time];
+  return v === 'both' ? ['утро', 'вечер'] : v === 'one' ? [o.time, o.time] : v === 'none' ? [] : v === 'утро' || v === 'вечер' ? [v] : [o.time];
 }
+// Дни недели в заказе — дни ГОТОВКИ, а клиент называет дни ДОСТАВКИ. Утренний пакет везут на следующий день после готовки:
+// доставка Пн–Пт утром (СБ и ВС выходные) → готовим Вс–Чт: в пятницу не готовим на субботу, в воскресенье готовим на понедельник
+// утро ⇄ вечер: клиенту привозят в те же дни недели — дни готовки сдвигаются
+function setTime(o, t) {
+  if ((o.dayMode || 'week') === 'week' && Array.isArray(o.weekdays)) o.weekdays = cookWd(delWd(o.weekdays, o.time), t);
+  o.time = t;
+}
+const cookWd = (del, t) => (t === 'утро' ? del.map((_, i) => del[(i + 1) % 7]) : del.slice());
+const delWd = (cook, t) => (t === 'утро' ? cook.map((_, i) => cook[(i + 6) % 7]) : cook.slice());
+// график по датам ДОСТАВКИ [{date, time: 'утро' | 'вечер' | 'both'}] → смены по дням ГОТОВКИ {ГГГГ-ММ-ДД: 'утро' | 'вечер' | 'both'}
+function scheduleToCook(list, def = 'утро') {
+  const m = {};
+  for (const x of list || []) {
+    const d = dn(x.date), t = String(x.time || def).toLowerCase();
+    if (!Number.isFinite(d)) continue;
+    const M = /утр|both|оба/.test(t), E = /веч|both|оба/.test(t);
+    if (M) (m[isoOf(d - 1)] = m[isoOf(d - 1)] || {}).M = true;
+    if (E) (m[isoOf(d)] = m[isoOf(d)] || {}).E = true;
+  }
+  return Object.fromEntries(Object.entries(m).sort().map(([k, v]) => [k, v.M && v.E ? 'both' : v.M ? 'утро' : 'вечер']));
+}
+// дни готовки списком (как в сообщении) → те же смены: все пакеты в смену клиента
+const cookListToCook = (list, t) => Object.fromEntries((list || []).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(String(x))).sort().map(d => [d, t]));
+// подсказка «что когда готовится и когда везут»: правила + таблица на ближайшие дни заказа o (или без таблицы)
+function shiftHelpHtml(o) {
+  const ex = TODAY, sh = d => fmtS(d);
+  let table = '';
+  if (o && o.start && o.days > 0) {
+    const k = computeCalc(o), from = Math.max(TODAY, k.start) - 1, rows = [];
+    const cookOf = D => k.list.map((c, i) => [c, k.shifts[i]]).filter(([c]) => c === D).map(([, t]) => t);
+    for (let D = from; D < from + 14; D++) {
+      const cook = cookOf(D), m = cookOf(D - 1).filter(t => t === 'утро').length, e = cook.filter(t => t === 'вечер').length;
+      if (!cook.length && !m && !e) { rows.push(`<tr class="muted"><td>${sh(D)} ${WD[wdOf(D)]}</td><td>—</td><td>—</td><td>—</td></tr>`); continue; }
+      const what = cook.length ? `<b>${cook.length} пак.</b>: ${cook.map(t => (t === 'вечер' ? `☾ вечером ${sh(D)}` : `☀ утром ${sh(D + 1)}`)).join(', ')} — на ${sh(D + 1)}}` : '—';
+      rows.push(`<tr${cook.length > 1 ? ' style="background:#fff3cd"' : ''}><td>${sh(D)} ${WD[wdOf(D)]}</td><td>${what}</td><td>${m ? `☀ ${m} пак. (готовили ${sh(D - 1)})` : '—'}</td><td>${e ? `☾ ${e} пак. (готовили ${sh(D)})` : '—'}</td></tr>`);
+    }
+    table = `<h3 class="mt">Этот клиент — ближайшие дни</h3>
+      <table class="t compact"><tr><th>День</th><th>Кухня готовит</th><th>Курьер везёт утром</th><th>Курьер везёт вечером</th></tr>${rows.join('')}</table>
+      <div class="muted small">Жёлтая строка — в этот день готовят 2 пакета.</div>`;
+  }
+  return `<ul style="margin:0 0 0 18px;padding:0;line-height:1.6">
+    <li>Каждый пакет — <b>один день программы</b>. Пакет готовят в <b>день готовки</b>.</li>
+    <li>☾ <b>Вечерний</b> пакет везут в тот же день вечером: готовим ${sh(ex)} → привозим вечером ${sh(ex)} — это пакет <b>на ${sh(ex + 1)}</b>.</li>
+    <li>☀ <b>Утренний</b> пакет везут на следующее утро: готовим ${sh(ex)} → привозим утром ${sh(ex + 1)} — тоже пакет <b>на ${sh(ex + 1)}</b>.</li>
+    <li><b>2 пакета в один день готовки</b>: например, ${sh(ex)} готовят ☾ на вечер ${sh(ex)} и ☀ на утро ${sh(ex + 1)} — оба на ${sh(ex + 1)}, это 2 дня программы, окончание наступит на день раньше.</li>
+    <li><b>Выходные клиента — дни доставки.</b> Утренний клиент без доставки в СБ и ВС: в пятницу не готовим (на субботу), в субботу не готовим (на воскресенье), в воскресенье готовим — на утро понедельника. У вечернего клиента день готовки = день доставки.</li>
+    <li>В календаре «Смены доставки» клетки — <b>даты доставки</b>: ☀ слева (пакет приготовлен накануне), ☾ справа (приготовлен в этот день).</li></ul>${table}`;
+}
+const openShiftHelp = o => openModal({ wide: true, title: '❓ Подсказка: когда готовим и когда везём', body: shiftHelpHtml(o), foot: '<button class="btn" data-act="closeModal">Понятно</button>' });
 /* ---------------------------------------------------------------- праздники
    Календари праздников (Узбекистан, Казахстан и свои) — в «Админ» → «Календари праздников».
    В заказе «Праздники: ДА» — доставляем как обычно; «НЕТ» — праздники календаря заказа как пропущенные дни:
@@ -1280,6 +1330,12 @@ function planChatEdit(cl, changes) {
     if (fc !== d) say(`Внимание: ${fmt(d)} по графику клиента готовки нет${dayOff(o, d) ? ' — ' + dayOff(o, d) : ''}. Первая готовка будет ${fc !== undefined ? `<b>${fmt(fc)}</b>, доставка ${rideText(fc, o.time)}` : '—'} — проверьте`, null, 'warn');
     else if (dayOff(o, d + 1)) say(`Внимание: ${fmt(d)} готовим на ${fmt(d + 1)}, а ${fmt(d + 1)} у клиента ${dayOff(o, d + 1)} — проверьте`, null, 'warn');
   };
+  // ИИ отмечает, про что дата в сообщении: basis «доставка» («не привозить 18–19.11», «доставка снова с 20.11») или «готовка».
+  // В заказе всё по дням готовки: утренний пакет готовят накануне — пересчитываем здесь, а не в ИИ
+  const ref = main || lastOrderOf(cl), back = ref && ref.time === 'утро' ? 1 : 0;
+  changes = (changes || []).map(ch => (['freeze', 'cook_from'].includes(ch.type) && /дост/i.test(ch.basis || '') && back
+    ? { ...ch, ...Object.fromEntries(['date', 'value', 'from', 'to'].filter(k => isoOk(ch[k])).map(k => [k, isoOf(dn(ch[k]) - back)])), viaDeliv: true } : ch));
+  if (changes.some(ch => ch.viaDeliv)) say('Даты в сообщении — дни <b>доставки</b>; клиент утренний, поэтому готовка на день раньше — пересчитал', null, 'muted');
   for (const ch of changes || []) {
     const v = String(ch.value ?? ch.text ?? '').trim();
     // «Ответственный Асиф» под именем клиента — смена ответственного, даже если ИИ принял это за пожелание
@@ -1353,7 +1409,7 @@ function planChatEdit(cl, changes) {
         const list = os.filter(o => o.time !== t);
         if (!t) say(`Не понял время: «${esc(v)}»`, null, 'warn');
         else if (!list.length) say(`Время уже ${t}`, null, 'muted');
-        else say(`Время доставки: ${esc(list[0].time)} → <b>${t}</b>`, () => { for (const o of list) { o.time = t; touch(o); } });
+        else say(`Время доставки: ${esc(list[0].time)} → <b>${t}</b>`, () => { for (const o of list) { setTime(o, t); touch(o); } });
         break;
       }
       case 'program': {
@@ -1372,6 +1428,26 @@ function planChatEdit(cl, changes) {
         });
         break;
       }
+      case 'schedule': {
+        if (!main) { say('График доставки: действующего заказа нет — оформите заказ', null, 'warn'); break; }
+        const sch = chatSchedule(ch, main.time), keys = Object.keys(sch.cook);
+        if (!keys.length) { say('График доставки: не понял даты', null, 'warn'); break; }
+        const past = keys.filter(k2 => dn(k2) < TODAY), from = Math.max(dn(keys[0]), TODAY), to = dn(keys[keys.length - 1]);
+        const nd = { ...(main.dayTimes || {}) }, custom = main.dayMode === 'custom', fut = {};
+        // в промежутке графика — ровно его даты: не названный день готовки → «не готовим»
+        for (let d = from; d <= to; d++) {
+          const iso = isoOf(d);
+          if (sch.cook[iso]) nd[iso] = fut[iso] = sch.cook[iso];
+          else if (custom ? (main.customDays || []).includes(iso) || nd[iso] : dayAllowed(main, d) || nd[iso]) nd[iso] = 'none';
+        }
+        if (!Object.keys(fut).length) { say(`График доставки: все даты уже прошли (${past.map(d => fmtS(dn(d))).join(', ')})`, null, 'muted'); break; }
+        const k2 = computeCalc({ ...main, dayTimes: nd }), lost = Object.keys(fut).filter(iso => !k2.set.has(dn(iso)));
+        say(`График доставки: <b>${schedText(fut)}</b>; в остальные дни с ${fmtS(from)} по ${fmtS(to)} не готовим. Окончание ${fmt(calc(main).end)} → <b>${fmt(k2.end)}</b>`, () => { main.dayTimes = nd; touch(main); });
+        if (past.length) say(`Прошедшие дни готовки (${past.map(d => fmtS(dn(d))).join(', ')}) не меняю`, null, 'muted');
+        if (sch.mismatch) say(`«Дни готовки» в сообщении не сходятся с днями доставки — беру дни доставки, проверьте`, null, 'warn');
+        if (lost.length) say(`Не войдут (заморозка, пропуск или не хватает дней по заказу): готовка ${lost.map(d => fmtS(dn(d))).join(', ')} — проверьте`, null, 'warn');
+        break;
+      }
       case 'phone': if (v) say(`Телефон: ${esc(cl.phone || '—')} → <b>${esc(v)}</b>`, () => { cl.phone = v; touch(cl); }); break;
       case 'address': if (v) say(`Адрес: заменить на «<b>${esc(v)}</b>»`, () => { const was = cl.address; cl.address = v; touch(cl); noteAddr(cl, was); }); break;
       case 'comment': if (v) say(`Комментарий о клиенте: добавить «<b>${esc(v)}</b>»`, () => { cl.comment = [cl.comment, v].filter(Boolean).join('\n'); touch(cl); }); break;
@@ -1383,16 +1459,35 @@ function planChatEdit(cl, changes) {
 }
 
 // новый клиент из сообщения: поля заказа как в форме «Новый клиент»
+// график из сообщения: даты доставки (deliveries) или дни готовки (cook_days) → смены по дням готовки
+function chatSchedule(a, time) {
+  const byDel = scheduleToCook((a.deliveries || []).filter(x => x && isoOk(x.date)), time);
+  const listed = (a.cook_days || []).filter(isoOk).sort();
+  const cook = Object.keys(byDel).length ? byDel : cookListToCook(listed, time);
+  const n = Object.values(cook).reduce((t, v) => t + (v === 'both' ? 2 : v === 'none' ? 0 : 1), 0);
+  // в сообщении есть и «Дни готовки», и «Дни доставки» — проверяем, что они сходятся
+  const mismatch = Object.keys(byDel).length > 0 && listed.length > 0 && listed.join() !== Object.keys(byDel).join();
+  return { cook, n, listed, mismatch };
+}
+// «утром 01.12, вечером 01.12, …» — по сменам дней готовки
+const schedText = (cook, max = 16) => {
+  const r = Object.entries(cook).flatMap(([c, v]) => packetsOn({ time: 'утро', dayTimes: cook }, dn(c)).map(t => [rideDay(dn(c), t), t, dn(c)])).sort((x, y) => x[0] - y[0] || (x[1] === 'утро' ? -1 : 1));
+  return r.slice(0, max).map(([, t, c]) => rideText(c, t)).join(', ') + (r.length > max ? ` … (всего ${r.length})` : '');
+};
 function chatNewOrder(a) {
   const off = (a.days_off || []).map(x => String(x).toUpperCase().slice(0, 2));
   const program = canonProgram(normProg(String(a.program || '').trim())), cb = comboOf(program);
+  const time = /веч/i.test(a.time) ? 'вечер' : 'утро', sch = chatSchedule(a, time), keys = Object.keys(sch.cook);
   return {
-    program, time: /веч/i.test(a.time) ? 'вечер' : 'утро', timeAt: '', courier: '',
+    program, time, timeAt: '', courier: '',
     // ответственный — только если в сообщении прямо написано («ответственный Асиф») и он есть среди сотрудников; иначе пусто
     persons: 0, company: '', manager: managerOf(a.manager),
     // дней не сказали — для программы по шаблону берём дни шаблона (Sirtfood — 21, «горки» — 17; «Админ» → «Программы»)
-    start: isoOk(a.start) ? a.start : '', days: Math.max(0, parseInt(a.days, 10) || (cb ? stagesTotal(cb.stages) : 0)),
-    weekdays: WD.map(w => (off.includes(w) ? 0 : 1)), dayMode: 'week', customDays: [],
+    start: keys[0] || (isoOk(a.start) ? (/дост/i.test(a.start_basis || '') && time === 'утро' ? isoOf(dn(a.start) - 1) : a.start) : ''), days: Math.max(0, parseInt(a.days, 10) || sch.n || (cb ? stagesTotal(cb.stages) : 0)),
+    // выходные в сообщении — дни ДОСТАВКИ; в заказе храним дни готовки
+    weekdays: cookWd(WD.map(w => (off.includes(w) ? 0 : 1)), time),
+    // перечислены конкретные даты — заказ «индивидуально» по этим датам
+    ...(keys.length ? { dayMode: 'custom', customDays: keys, dayTimes: sch.cook } : { dayMode: 'week', customDays: [] }),
     allergen: String(a.allergen || '').trim(), note: '', holidays: 'yes', holidayCal: db.settings.holidayCalDefault || 'uz',
   };
 }
@@ -1403,11 +1498,15 @@ function planChatNew(a, existing) {
   const rows = [
     existing ? `Клиент уже есть в базе — <b>${esc(existing.name)}</b> (${esc(STATUS[CINFO.get(existing.id).status].toLowerCase())}): оформлю ему новый заказ` : `Новый клиент: <b>${esc(a.name)}</b>, тел. ${esc(a.phone || '—')}`,
     existing ? '' : `Адрес: ${addrHtml(a.address || '—').replace(/\n/g, '<br>')}`,
-    `Программа <b>${esc(progLabel(x.program) || '—')}</b>, ${x.days || '—'} дн.${daysTpl ? ' (по шаблону программы)' : ''}, 1-я готовка <b>${x.start ? fmt(dn(x.start)) : '—'}</b>${x.start ? ` (первая доставка ${rideText(dn(x.start), x.time)})` : ''}, ${x.time}, дни: ${x.weekdays.every(Boolean) ? 'все, без выходных' : WD.filter((_, i) => x.weekdays[i]).join(' ')}`,
+    `Программа <b>${esc(progLabel(x.program) || '—')}</b>, ${x.days || '—'} дн.${daysTpl ? ' (по шаблону программы)' : ''}, 1-я готовка <b>${x.start ? fmt(dn(x.start)) : '—'}</b>${x.start ? ` (первая доставка ${rideText(dn(x.start), x.time)})` : ''}, ${x.time}, ${x.dayMode === 'custom' ? 'по датам графика' : 'доставка: ' + (x.weekdays.every(Boolean) ? 'все дни, без выходных' : WD.filter((_, i) => delWd(x.weekdays, x.time)[i]).join(' ') + ' (готовим ' + WD.filter((_, i) => x.weekdays[i]).join(' ') + ')')}`,
+    x.dayMode === 'custom' ? `График по датам: доставки <b>${schedText(x.dayTimes)}</b> → кухня готовит ${Object.keys(x.dayTimes).map(d => fmtS(dn(d))).join(', ')}` : '',
     `Аллерген / исключения: ${x.allergen ? `<b>${esc(x.allergen)}</b>` : '—'}`,
     `Ответственный: ${x.manager ? esc(x.manager) : 'не указан в сообщении — назначьте в карточке'}${a.manager && !x.manager ? ` («${esc(a.manager)}» нет среди сотрудников)` : ''} · курьер не указан — назначьте в карточке`,
   ].filter(Boolean).map(t => ({ t, cls: '' }));
   if (miss.length) rows.push({ t: `Не хватает: ${miss.join(', ')} — нажмите «Нет» и заполните форму`, cls: 'warn' });
+  const sch = chatSchedule(a, x.time);
+  if (sch.mismatch) rows.push({ t: `«Дни готовки» в сообщении (${sch.listed.map(d => fmtS(dn(d))).join(', ')}) не сходятся с днями доставки — проверьте: беру дни доставки`, cls: 'warn' });
+  if (sch.n && x.days && sch.n !== x.days) rows.push({ t: sch.n < x.days ? `В графике ${sch.n} пакетов из ${x.days} дн. — остальные даты выберете позже, программа напомнит` : `В графике ${sch.n} пакетов, а дней ${x.days} — последние даты графика не войдут`, cls: 'warn' });
   // заказ с той же датой уже есть (например, пришёл из Excel) — второй не оформляем
   const dup = existing && x.start ? (CINFO.get(existing.id)?.orders || []).find(o => o.start === x.start) : null;
   if (dup) rows.push({ t: `У клиента уже есть заказ с ${fmt(dn(x.start))}: ${esc(progLabel(dup.program))}, ${dup.days} дн. — второй не оформляю`, cls: 'warn' });
@@ -1582,21 +1681,29 @@ function openChatEdits() {
 - name — ФИО клиента как в сообщении. sender — кто написал: имя после «[время, дата]» у ЭТОГО сообщения; у текста без такой строки sender пустой (не бери имя из соседнего сообщения).
 - Правка существующего клиента — kind "edit", changes — список:
   • "allergen_add" {text}: аллергены, исключения, «корректировки», пожелания к блюдам и калоражу («исключить утку», «завтрак и ланч белковые», «строго соблюдать калораж 3000 ккал», «мясо сочнее, добавлять соусы»). text — содержание как написано, без служебных слов («добавить аллерген», «внести корректировки»); несколько пожеланий — через запятую в одном text.
-  • "cook_from" {date}: «готовка 18.11», «на готовку 17.11», «возобновить с …», «готовить с …». date — как в сообщении (день фасовки), не пересчитывай.
-  • "freeze" {from, to}: заморозка, пауза. Даты — дни ФАСОВКИ, как в сообщении, не пересчитывай: «заморозка 17.11» → from 17.11; to — последний день без готовки или null.
+  • "cook_from" {date, basis}: «готовка 18.11», «на готовку 17.11», «возобновить с …», «готовить с …», «доставка снова с 20.11». date — как в сообщении, не пересчитывай.
+  • "freeze" {from, to, basis}: заморозка, пауза, «не привозить». Даты как в сообщении, не пересчитывай: «заморозка 17.11» → from 17.11; to — последний день паузы или null.
+    basis — про что дата: "готовка" («готовка», «на готовку», «фасовка», «заморозка 17.11», «возобновить с …») или "доставка" («доставка», «привезти», «не привозить», «не доставлять», «первая доставка»). Не уверен — "готовка". Дни готовки и доставки программа пересчитает сама.
     «Заморозка 17.11, готовка 18.11» → два действия: freeze {from 17.11, to null} и cook_from {date 18.11}.
   • "time" {value}: «утро» или «вечер».
   • "program" {value, from}: ТОЛЬКО если прямо просят сменить программу или калораж («перевести на 1500», «сменить на Sirtfood»); value — калорийность числом или название; from — дата или null. Слова о программе рядом с именем («белковый рацион», «стандарт») — НЕ смена программы.
   • "days_add" {value}: добавить (или убрать, с минусом) дни.
   • "manager" {value}: смена ответственного — под именем клиента написано «Ответственный Асиф», «отв. Алина»; value — имя сотрудника. Это НЕ аллерген и НЕ пожелание.
+  • "schedule" {deliveries, cook_days}: график по конкретным датам («график доставки 30.11 — утром и вечером, 02.12 — утром…») — см. «График по датам».
   • "phone" {value}, "address" {value}, "comment" {text}: новые контакты и заметки о клиенте.
   • "other" {text}: другая просьба — коротко, что просят.
 - Новый клиент (в сообщении программа или калораж, количество дней, дата, телефон, адрес) — kind "new":
   phone — как написано; address — все строки про место (адрес, ориентир, ссылка на карту, КПП, подъезд, организация) как написано, через \\n;
   program — калорийность числом («Стандарт 1800 ккал» → "1800") или название программы; days — число; start — дата ПЕРВОЙ ГОТОВКИ: обычно дата в самом низу сообщения нового клиента («19.11» → start 19.11, первая доставка будет на 20.11); дату бери как написано, ничего не прибавляй и не вычитай;
-  time — «утро» или «вечер»; days_off — выходные дни списком из ["ПН","ВТ","СР","ЧТ","ПТ","СБ","ВС"] ([] если «выходные нет»);
+  start_basis — "доставка", если про эту дату прямо сказано «первая доставка 20.11», «доставка с 20.11», «привезти 20.11» (start 20.11, программа сама пересчитает день готовки); иначе "готовка";
+  time — «утро» или «вечер»; days_off — выходные клиента (дни, когда ему НЕ ПРИВОЗЯТ) списком из ["ПН","ВТ","СР","ЧТ","ПТ","СБ","ВС"] ([] если «выходные нет»);
+  deliveries и cook_days — только если в сообщении перечислены конкретные даты (см. «График по датам»), иначе [];
   allergen — аллергены, исключения, замены блюд как написано; manager — ТОЛЬКО если в сообщении прямо написано, кто ответственный («ответственный Асиф», «отв.: Алина»), иначе пусто (автор сообщения — не ответственный).
   Оплату и суммы («к оплате») не бери.
+- График по датам (у нового клиента и в правке "schedule"): deliveries — список ДАТ ДОСТАВКИ как написано, по одной записи на дату:
+  {"date":"ГГГГ-ММ-ДД","time":"утро"|"вечер"|"both"}; «утром и вечером» → "both"; если у даты смена не сказана — общая смена клиента («Утро» в сообщении).
+  cook_days — даты из списка «Дни готовки», как написано. Ничего не пересчитывай и не придумывай: нет списка — пустой массив.
+  Опечатку в дате («07.13» среди декабрьских дат) исправь по соседним датам (07.12). Новому клиенту start — первая дата «Дни готовки», если такой список есть.
 - Передача дней — клиент отдаёт свои оставшиеся дни другому человеку («передача дней», «передать дни», «переводим дни с … на …», «дни Иванова отдаём Петрову», «переданные дни», «от кого: … кому: …») — kind "transfer", НЕ "new" и НЕ "edit", даже если у получателя есть телефон, адрес и программа:
   from_name — у кого забрать дни (пусто, если не сказано); to_name, to_phone, to_address — кому (как у нового клиента); days — сколько дней передают;
   start — с какой даты готовить получателю; time — «утро» или «вечер»; program — программа, если указана; manager — только если прямо написано «ответственный …», иначе пусто.
@@ -1604,7 +1711,7 @@ function openChatEdits() {
 """
 ${st.text.trim()}
 """
-Ответь только JSON: {"actions":[{"kind":"edit","name":"","sender":"","changes":[{"type":"allergen_add","text":""}]},{"kind":"new","name":"","sender":"","phone":"","address":"","program":"","days":0,"start":"","time":"утро","days_off":[],"allergen":"","manager":""},{"kind":"transfer","sender":"","from_name":"","to_name":"","to_phone":"","to_address":"","days":0,"start":"","time":"утро","program":"","manager":""}],"notes":"что не понял, коротко, или пусто"}`;
+Ответь только JSON: {"actions":[{"kind":"edit","name":"","sender":"","changes":[{"type":"allergen_add","text":""},{"type":"freeze","from":"","to":null,"basis":"готовка"}]},{"kind":"new","name":"","sender":"","phone":"","address":"","program":"","days":0,"start":"","start_basis":"готовка","time":"утро","days_off":[],"deliveries":[{"date":"","time":"утро"}],"cook_days":[],"allergen":"","manager":""},{"kind":"transfer","sender":"","from_name":"","to_name":"","to_phone":"","to_address":"","days":0,"start":"","time":"утро","program":"","manager":""}],"notes":"что не понял, коротко, или пусто"}`;
       try {
         const res = await api('POST', '/api/ai/generate', JSON.stringify({ prompt }));
         const j0 = JSON.parse(String(res.text).replace(/^```(?:json)?|```$/gm, '').trim());
@@ -1673,7 +1780,8 @@ function openOrderForm({ newClient = false, clientId = null, order = null, prefi
   } else start = isoOf(TODAY + 1);
   const v = {
     program: another ? '' : base.program || '', time: base.time || 'утро', courier: order ? order.courier || '' : '', manager: base.manager || '', // продление / ещё программа — курьера заново ставит старший курьер
-    days: order ? order.days : another ? 7 : (base.days || 7), weekdays: (base.weekdays || [1, 1, 1, 1, 1, 1, 1]).slice(),
+    // в заказе хранятся дни готовки, в форме — дни доставки (утренний пакет везут на следующий день)
+    days: order ? order.days : another ? 7 : (base.days || 7), weekdays: lsGet('eh.shView') === 'cook' ? (base.weekdays || [1, 1, 1, 1, 1, 1, 1]).slice() : delWd(base.weekdays || [1, 1, 1, 1, 1, 1, 1], base.time || 'утро'),
     allergen: base.allergen || '', note: order ? order.note : '',
     timeAt: base.timeAt || '', persons: base.persons || '', company: base.company || '',
     holidays: base.holidays === 'no' ? 'no' : 'yes', holidayCal: base.holidayCal || db.settings.holidayCalDefault || 'uz',
@@ -1702,13 +1810,15 @@ function openOrderForm({ newClient = false, clientId = null, order = null, prefi
         <input class="input" type="number" min="1" max="400" name="days" value="${v.days}" style="width:90px">
         ${[7, 14, 21, 30].map(n => `<button type="button" class="btn btn-sm" data-m="days" data-n="${n}">${n}</button>`).join('')}</div></div>
       <div class="field full" id="stagesField"></div>
-      <div class="field full"><span>Дни доставки</span>
+      <div class="field full"><span><span id="wdLbl">Дни доставки</span> <button type="button" class="btn btn-sm" data-m="shiftHelp" title="Когда готовят и когда везут">❓ Подсказка</button></span>
+        <div class="chips" id="wdView" style="margin-bottom:6px"><button type="button" data-m="wdView" data-v="deliv">По дням доставки</button><button type="button" data-m="wdView" data-v="cook">По дням готовки</button></div>
         <div class="chips" id="dmChips">${DAY_MODES.map(([k, l]) => `<button type="button" data-m="dmode" data-v="${k}">${l}</button>`).join('')}</div>
         <div class="weekdays" id="wdBox" style="margin-top:8px">
         ${WD.map((d, i) => `<button type="button" class="wdb btn-icon ${v.weekdays[i] ? 'on' : ''}" data-i="${i}">${d}</button>`).join('')}
         <span style="width:10px"></span>
         ${WD_PRESETS.map(([l], i) => `<button type="button" class="btn btn-sm" data-m="preset" data-i="${i}">${l}</button>`).join('')}
-      </div><div id="dmBox" style="margin-top:8px"></div></div>
+      </div><div id="wdCook" class="muted small" style="margin-top:6px"></div><div id="dmBox" style="margin-top:8px"></div>
+        <div class="row" style="margin-top:8px;gap:8px"><button type="button" class="btn btn-sm" data-m="shifts" title="Отдельные дни: утро, вечер, утро + вечер">Смены доставки…</button><span id="shiftsInfo" class="muted small"></span></div></div>
       <label class="field"><span>Праздники</span><select class="input" name="holidays">
         <option value="yes" ${v.holidays !== 'no' ? 'selected' : ''}>ДА — доставлять и в праздники</option>
         <option value="no" ${v.holidays === 'no' ? 'selected' : ''}>НЕТ — в праздники не доставлять</option></select></label>
@@ -1745,7 +1855,11 @@ function openOrderForm({ newClient = false, clientId = null, order = null, prefi
     onMount(root) {
       // режим дней доставки и выбранные клиентом даты («индивидуально»)
       let dayMode = base.dayMode || 'week';
-      let customDays = order && order.customDays ? order.customDays.slice() : [];
+      const own = order || (prefill && !prefill.id ? prefill : null); // продление по старому заказу — его даты не переносим
+      let customDays = own && own.customDays ? own.customDays.slice() : [];
+      let dayTimes = { ...(own?.dayTimes || {}) }; // «Смены доставки» прямо в форме (по дням готовки)
+      let wdView = lsGet('eh.shView') === 'cook' ? 'cook' : 'deliv'; // кнопки дней недели — дни доставки или дни готовки
+      const timeNow = () => { const at = isCorp(root.querySelector('[name="program"]').value) && timeKey === 'own' ? (root.querySelector('[name="timeAt"]')?.value || '') : ''; return (at ? at >= CORP_NOON : timeKey === 'вечер') ? 'вечер' : 'утро'; };
       let timeKey = v.timeAt ? 'own' : v.time, corpSeen = isCorp(v.program);
       const renderTime = () => {
         const corp = isCorp(root.querySelector('[name="program"]').value);
@@ -1818,8 +1932,8 @@ function openOrderForm({ newClient = false, clientId = null, order = null, prefi
           persons: corp ? parseInt(val('persons'), 10) || 0 : 0, company: corp ? val('company') : '',
           // открытая дата: поле даты спрятано — дата начала служебная (сдвинется, когда нажмут «▶ Назначить старт»)
           manager: val('manager'), start: val('start') || (root.querySelector('[name="openStart"]')?.checked ? isoOf(TODAY + 1) : ''), days: st ? stagesTotal(st) : parseInt(val('days'), 10) || 0,
-          weekdays: $$('.wdb', root).map(b => (b.classList.contains('on') ? 1 : 0)),
-          dayMode, customDays: dayMode === 'custom' ? customDays.slice() : [],
+          weekdays: ((w, t) => (wdView === 'cook' ? w : cookWd(w, t)))($$('.wdb', root).map(b => (b.classList.contains('on') ? 1 : 0)), (at ? at >= CORP_NOON : timeKey === 'вечер') ? 'вечер' : 'утро'),
+          dayMode, customDays: dayMode === 'custom' ? customDays.slice() : [], dayTimes: Object.keys(dayTimes).length ? { ...dayTimes } : undefined,
           allergen: val('allergen'), note: val('note'), stages: st && st.length ? st : null,
           holidays: val('holidays') === 'no' ? 'no' : 'yes', holidayCal: val('holidayCal'),
           openStart: (root.querySelector('[name="openStart"]')?.checked && !root.querySelector('[name="isTransfer"]')?.checked) || undefined, // передача дней — не продажа: без открытой даты
@@ -1828,6 +1942,13 @@ function openOrderForm({ newClient = false, clientId = null, order = null, prefi
       const preview = () => {
         const x = read();
         const p = $('#orderPreview', root);
+        const del = delWd(x.weekdays, x.time);
+        $$('#wdView button', root).forEach(b => b.classList.toggle('on', b.dataset.v === wdView));
+        $('#wdLbl', root).textContent = wdView === 'cook' ? 'Дни готовки — когда кухня готовит' : 'Дни доставки — когда клиенту привозят';
+        $('#wdCook', root).innerHTML = x.dayMode !== 'week' ? '' : del.every(Boolean) ? `Привозим каждый день ${x.time === 'утро' ? 'утром' : 'вечером'}; кухня готовит каждый день.`
+          : `Привозим ${x.time === 'утро' ? 'утром' : 'вечером'}: <b>${WD.filter((_, i) => del[i]).join(' ')}</b> → кухня готовит: <b>${WD.filter((_, i) => x.weekdays[i]).join(' ')}</b>${x.time === 'утро' ? ' (утренний пакет — накануне)' : ' (в день доставки)'}`;
+        const nSh = Object.keys(dayTimes).filter(d => dn(d) >= TODAY).length;
+        $('#shiftsInfo', root).textContent = nSh ? `своя смена в ${nSh} дн. — ${shiftRulesText({ dayTimes })}` : 'все дни — как выбрано выше';
         if (!x.start || !Number.isFinite(dn(x.start)) || x.days <= 0 || (x.dayMode === 'week' && !x.weekdays.some(Boolean))) {
           p.className = 'warn mt';
           p.textContent = 'Укажите дату начала, количество дней и хотя бы один день недели.';
@@ -1858,6 +1979,7 @@ function openOrderForm({ newClient = false, clientId = null, order = null, prefi
         }).join(' → ') : '';
         p.innerHTML = `Готовка: <b>${fmt(k.start)}</b> — <b>${fmt(k.end)}</b> (${WD_FULL[wdOf(k.end)]}), ${x.days} дн. · ${esc(orderDaysText(x))}`
           + (k.list.length ? `<br>Первая доставка: <b>${rideText(k.list[0], k.shifts[0] || x.time)}</b> · последняя: <b>${rideText(k.end, k.shifts[k.shifts.length - 1] || x.time)}</b>` : '')
+          + (k.list.length ? `<br>Доставки: ${k.list.slice(0, 8).map((c, i) => rideText(c, k.shifts[i]) + ' ' + WD[wdOf(rideDay(c, k.shifts[i]))]).join(', ')}${k.list.length > 8 ? '…' : ''}` : '')
           + (order && order.freezes.length ? ' · с учётом заморозок' : '') + stg
           + (x.persons ? ` · ${x.persons} чел.` : '') + (x.timeAt ? `<br>К ${esc(x.timeAt)}, фасовка ${x.time === 'утро' ? 'накануне' : 'в этот же день'}` : '');
       };
@@ -1902,6 +2024,25 @@ function openOrderForm({ newClient = false, clientId = null, order = null, prefi
           return;
         }
         if (m === 'dmode') { dayMode = b.dataset.v; renderDayMode(); preview(); return; }
+        if (m === 'wdView') { // те же дни, другой взгляд: кнопки пересчитываются, заказ не меняется
+          const cook = read().weekdays, t = timeNow();
+          wdView = b.dataset.v;
+          lsSet('eh.shView', wdView);
+          const w = wdView === 'cook' ? cook : delWd(cook, t);
+          $$('.wdb', root).forEach((x, i) => x.classList.toggle('on', !!w[i]));
+          preview();
+          return;
+        }
+        if (m === 'shiftHelp') { const x = read(); openShiftHelp(x.start && x.days > 0 ? { ...(order || {}), ...x, id: '__tmp', freezes: order?.freezes || [], skips: order?.skips || [] } : null); return; }
+        if (m === 'shifts') {
+          const x = read();
+          if (!x.start || !(x.days > 0)) { toast('Сначала укажите дату первой готовки и количество дней', 'bad'); return; }
+          openFreeze({ ...(order || {}), ...x, id: '__tmp', clientId: order?.clientId || '', freezes: order?.freezes || [], skips: order?.skips || [], courDays: {} }, 'shifts', {
+            title: root.querySelector('[name="name"]')?.value.trim() || (cl ? cl.name : 'новый заказ'),
+            onSave: dt => { dayTimes = dt; preview(); },
+          });
+          return;
+        }
         if (m === 'pickDays') {
           const x = read();
           openDayPicker({
@@ -2248,7 +2389,7 @@ function normFreezes(arr) {
 }
 
 // Смены доставки по дням: по умолчанию — смена заказа; можно по дням недели и по конкретным датам
-const SHIFT_OPTS = [['', 'как в заказе'], ['утро', 'утро'], ['вечер', 'вечер'], ['both', 'утро + вечер'], ['one', '2 пакета вместе']];
+const SHIFT_OPTS = [['', 'как в заказе'], ['утро', 'утро'], ['вечер', 'вечер'], ['both', 'утро + вечер'], ['one', '2 пакета вместе'], ['none', 'не готовим']];
 const shiftName = v => (SHIFT_OPTS.find(x => x[0] === v) || SHIFT_OPTS[0])[1];
 function shiftRulesText(o) {
   const a = Object.entries(o.wdTimes || {}).map(([w, v]) => `${WD[+w]}: ${shiftName(v)}`);
@@ -2258,18 +2399,19 @@ function shiftRulesText(o) {
 }
 // Календарь: «Период» — клик по первому и последнему дню; «Отдельные дни» — клик по любому дню.
 // Замороженные дни не сгорают: дата окончания сдвигается вперёд.
-function openFreeze(o, mode = 'range') {
+// opt.onSave(dayTimes) — окно открыто из формы заказа (заказ ещё не сохранён): только смены, без курьеров и заморозок
+function openFreeze(o, mode = 'range', opt = {}) {
   const cl = CLIENTS.get(o.clientId);
-  const onlyShifts = !can('clients.edit'); // старший курьер: только смены доставки, заморозки ему не меняем
+  const onlyShifts = !can('clients.edit') || !!opt.onSave; // старший курьер: только смены доставки, заморозки ему не меняем
   // офис-менеджер меняет утро/вечер, старший курьер ещё и ставит курьера на пакет (инициал на клетке)
-  const canShift = can('clients.edit') || can('clients.shift'), canCour = can('couriers.assign');
+  const canShift = can('clients.edit') || can('clients.shift'), canCour = can('couriers.assign') && !opt.onSave;
   const curNames = courierNames(o.courier), abbr = courAbbr(curNames);
   if (onlyShifts) mode = 'shifts';
-  const orig = calc(o);
+  const orig = computeCalc(o);
   const st = {
     mode, anchor: null, hover: null,
     freezes: o.freezes.map(f => ({ ...f })), skips: o.skips.slice(), dayTimes: { ...(o.dayTimes || {}) }, paint: canShift ? 'mfull' : 'c:' + (curNames.find(n => n !== o.courier) || o.courier || ''), painting: false, last: null,
-    courDays: { ...(o.courDays || {}) }, cshift: 'both',
+    courDays: { ...(o.courDays || {}) }, cshift: 'both', view: lsGet('eh.shView') === 'cook' ? 'cook' : 'deliv',
     month: monthStartDn(Math.max(TODAY, orig.start)),
   };
   const sameObj = (a, b) => JSON.stringify(Object.entries(a || {}).sort()) === JSON.stringify(Object.entries(b || {}).sort());
@@ -2282,22 +2424,73 @@ function openFreeze(o, mode = 'range') {
   };
   const ranges = () => normFreezes(st.freezes).map(f => [dn(f.from), dn(f.to)]);
   const setRanges = rs => { st.freezes = normFreezes(rs.filter(([a, b]) => a <= b).map(([a, b]) => ({ from: isoOf(a), to: isoOf(b) }))); };
-  // Календарь смен — по дням ДОСТАВКИ: утренний пакет (готовят накануне) стоит в клетке дня, когда его везут.
-  // Поэтому утренняя кисть красит день готовки d-1, вечерняя — день d (в базе смены по-прежнему лежат по дню готовки).
-  const paintShift = (c, t) => {
-    const iso = isoOf(c), cur = st.dayTimes[iso];
-    if (t === 'erase') { delete st.dayTimes[iso]; return; }
-    const eff = cur === 'both' || cur === 'one' ? ['утро', 'вечер'] : cur ? [cur] : dayAllowed(o, c) ? [o.time] : [];
-    let M = eff.includes('утро'), E = eff.includes('вечер');
-    if (t === 'mfull') { M = true; E = false; }
-    else if (t === 'efull') { M = false; E = true; }
-    else if (t === 'mhalf') { if (M && E) M = false; else if (!M) M = true; }
-    else if (t === 'ehalf') { if (M && E) E = false; else if (!E) E = true; }
-    const v = M && E ? 'both' : M ? 'утро' : 'вечер';
-    if (v === o.time && dayAllowed(o, c)) delete st.dayTimes[iso]; else st.dayTimes[iso] = v;
+  // Календарь смен — по дням ДОСТАВКИ (как раньше): клетка d = ☀ утро d (пакет дня готовки d-1) + ☾ вечер d (пакет дня готовки d).
+  // Оба пакета — «на» следующее число после готовки: вечером 30.11 везут на 01.12, утром 01.12 — тоже на 01.12.
+  // Кисть меняет только половины нажатой клетки, соседние не трогает (в базе смены по-прежнему лежат по дню готовки).
+  const planned = c => (o.dayMode === 'custom' ? (o.customDays || []).includes(isoOf(c)) : dayAllowed(o, c));
+  const base = c => ({ M: planned(c) && o.time === 'утро', E: planned(c) && o.time === 'вечер' });
+  const getME = c => {
+    const v = st.dayTimes[isoOf(c)];
+    return !v ? base(c) : v === 'both' || v === 'one' ? { M: true, E: true } : { M: v === 'утро', E: v === 'вечер' };
+  };
+  const setME = (c, s) => {
+    const b = base(c), iso = isoOf(c);
+    if (s.M === b.M && s.E === b.E) delete st.dayTimes[iso];
+    else st.dayTimes[iso] = s.M && s.E ? 'both' : s.M ? 'утро' : s.E ? 'вечер' : 'none';
+  };
+  // в день готовки c получилось 2 пакета на c+1 (☾ вечером c и ☀ утром c+1) — спрашиваем, точно ли так
+  const askTwin = (c, x, apply, root) => {
+    st.painting = false;
+    const N = c + 1, want = x === 'M' ? `☀ утром ${fmtS(N)}` : `☾ вечером ${fmtS(c)}`, drop = x === 'M' ? `вечером ${fmtS(c)}` : `утром ${fmtS(N)}`;
+    openModal({
+      title: `2 пакета на ${fmt(N)}`,
+      body: `<p>Вы точно хотите на <b>${fmt(N)}</b> (${WD_FULL[wdOf(N)]}) собрать <b>2 пакета</b>?</p>
+        <div class="cal-hint">Принцип: <b>${fmtS(c)}</b> кухня готовит 2 пакета — ☾ вечером ${fmtS(c)} привозят 1 пакет на ${fmtS(N)} и ☀ утром ${fmtS(N)} — ещё 1 пакет на ${fmtS(N)}.
+        Пакет на число всегда готовят накануне. Каждый пакет — 1 день программы, окончание наступит на день раньше.</div>
+        <div class="mt"><a data-m="help">❓ Подсказка — как это работает</a></div>`,
+      foot: `<button class="btn" data-act="closeModal">Отмена</button>
+        <button class="btn" data-m="one">Нет, 1 пакет: только ${want} (${drop} не везём)</button>
+        <button class="btn btn-green" data-m="two">Да, 2 пакета</button>`,
+      onMount(r) {
+        $('[data-m="help"]', r).addEventListener('click', () => openShiftHelp({ ...o, freezes: normFreezes(st.freezes), skips: st.skips, dayTimes: st.dayTimes }));
+        for (const [m, one] of [['one', true], ['two', false]]) $(`[data-m="${m}"]`, r).addEventListener('click', () => { closeModal(); apply(one); draw(root); });
+      },
+    });
   };
   // закрасить день (дату доставки) выбранной кистью: утро (вся ячейка / левая половина), вечер (вся ячейка / правая половина), ластик
-  const paintDay = d => {
+  // вид «По дням готовки»: клетка c — день готовки c: ☀ пакет на утро c+1, ☾ пакет на вечер c
+  const paintCook = (c, root) => {
+    const t = st.paint;
+    if (t.startsWith('c:')) {
+      const who = t.slice(2);
+      for (const x of ['утро', 'вечер']) {
+        const ride = rideDay(c, x);
+        if ((st.cshift !== 'both' && st.cshift !== x) || ride < TODAY) continue;
+        if (!packetsOn({ ...o, dayTimes: st.dayTimes }, c).includes(x)) continue;
+        const key = isoOf(ride) + '|' + x;
+        if (who) st.courDays[key] = who; else delete st.courDays[key];
+      }
+      return;
+    }
+    if (!canShift) return;
+    const w = getME(c);
+    let M = w.M, E = w.E, x = 'M';
+    if (t === 'mfull') { M = true; E = false; }
+    else if (t === 'efull') { M = false; E = true; x = 'E'; }
+    else if (t === 'mhalf') { if (M && E) M = false; else if (!M) M = true; }
+    else if (t === 'ehalf') { x = 'E'; if (M && E) E = false; else if (!E) E = true; }
+    else if (t === 'erase') ({ M, E } = base(c));
+    const apply = one => {
+      const n = { M, E };
+      if (one) n[x === 'M' ? 'E' : 'M'] = false; // 1 пакет: оставляем только то, что просили
+      if (n.M !== w.M || n.E !== w.E) setME(c, n);
+    };
+    if (M && E && !(w.M && w.E) && t !== 'erase') askTwin(c, x, apply, root); else apply(false);
+  };
+  // заморозка в виде «по дням доставки»: у утреннего клиента клетка доставки d — день готовки d-1
+  const off = () => (st.mode !== 'shifts' && st.view === 'deliv' && o.time === 'утро' ? 1 : 0);
+  const paintDay = (d, root) => {
+    if (st.view === 'cook') return paintCook(d, root);
     const t = st.paint;
     if (t.startsWith('c:')) { // кисть-курьер: на пакеты, которые везут в этот день; хранится по дню, когда курьер везёт
       const who = t.slice(2);
@@ -2310,8 +2503,22 @@ function openFreeze(o, mode = 'range') {
       return;
     }
     if (!canShift) return;
-    if (t === 'erase') { paintShift(d - 1, t); paintShift(d, t); return; }
-    paintShift(t.startsWith('m') ? d - 1 : d, t);
+    const a = getME(d - 1), b = getME(d);
+    let M = a.M, E = b.E;
+    if (t === 'mfull') { M = true; E = false; }
+    else if (t === 'efull') { M = false; E = true; }
+    else if (t === 'mhalf') { if (M && E) M = false; else if (!M) M = true; }
+    else if (t === 'ehalf') { if (M && E) E = false; else if (!E) E = true; }
+    else if (t === 'erase') { M = base(d - 1).M; E = base(d).E; }
+    const parts = [[d - 1, { M, E: a.E }, a, 'M'], [d, { M: b.M, E }, b, 'E']]; // [день готовки, станет, было, какую половину просили]
+    const twin = parts.find(([, n, w]) => n.M && n.E && !(w.M && w.E));
+    const apply = one => {
+      for (const [c, n, w, x] of parts) {
+        if (one && n.M && n.E && !(w.M && w.E)) n[x === 'M' ? 'E' : 'M'] = false; // 1 пакет: вторую половину этого дня готовки убираем
+        if (n.M !== w.M || n.E !== w.E) setME(c, n);
+      }
+    };
+    if (twin) askTwin(twin[0], twin[3], apply, root); else apply(false);
   };
   const cookAt = (pend, c) => { // что готовят в день c (в порядке расчёта заказа)
     const ov = st.dayTimes[isoOf(c)], lo = countLE(pend.list, c - 1), inSet = pend.set.has(c);
@@ -2325,17 +2532,36 @@ function openFreeze(o, mode = 'range') {
     const sel = st.anchor !== null ? [Math.min(st.anchor, st.hover ?? st.anchor), Math.max(st.anchor, st.hover ?? st.anchor)] : null;
     const sm = st.mode === 'shifts';
     const rides = pend.list.map((c, i) => rideDay(c, pend.shifts[i]));
-    const dFrom = sm && rides.length ? Math.min(...rides) : pend.start, dTo = sm && rides.length ? Math.max(...rides) : pend.end;
+    const dv = sm && st.view !== 'cook' && rides.length, sh = off();
+    const dFrom = dv ? Math.min(...rides) : pend.start, dTo = dv ? Math.max(...rides) : pend.end;
     const frz = c => rs.some(([a, b]) => c >= a && c <= b);
     let cells = '<span class="cal-e"></span>'.repeat(wdOf(m));
     for (let d = m; d < m + days; d++) {
-      let fz = frz(d), sk = skipSet.has(d), wo = o.dayMode !== 'custom' && !dayAllowed(o, d);
+      const k0 = d - sh; // заморозка «по дням доставки»: клетка — день доставки, в базе — день готовки
+      let fz = frz(k0), sk = skipSet.has(k0), wo = o.dayMode !== 'custom' && !dayAllowed(o, k0);
       const cls = ['cal-d'];
-      if (d >= dFrom && d <= dTo) cls.push('in');
-      if (pend.set.has(d) && !sm) cls.push('dl');
-      let nums = pend.set.has(d) ? countLE(pend.list, d) : '';
+      if (k0 >= dFrom && k0 <= dTo) cls.push('in');
+      if (pend.set.has(k0) && !sm) cls.push('dl');
+      let nums = pend.set.has(k0) ? countLE(pend.list, k0) : '';
       let ci = '', doneToday = false;
-      if (sm) { // цвет дня доставки: жёлтый — утро, коричневый — вечер, пополам — оба. Утро — пакет, приготовленный накануне
+      if (sm && st.view === 'cook') { // день готовки: ☀ пакет на утро завтра, ☾ пакет на вечер сегодня
+        const cc = cookAt(pend, d), mm = !frz(d) && cc.sh.includes('утро'), ee = !frz(d) && cc.sh.includes('вечер');
+        fz = !mm && !ee && frz(d) && (wantAt(d, 'утро') || wantAt(d, 'вечер'));
+        sk = !mm && !ee && !fz && skipSet.has(d) && (wantAt(d, 'утро') || wantAt(d, 'вечер'));
+        wo = o.dayMode !== 'custom' && !dayAllowed(o, d);
+        const num = [];
+        if (cc.inSet) cc.sh.forEach((x, j) => { if ((x === 'утро' && mm) || (x === 'вечер' && ee)) num.push(cc.lo + j + 1); });
+        nums = num.length > 1 ? `${Math.min(...num)}·${Math.max(...num)}` : num[0] ?? '';
+        if (mm || ee) {
+          cls.push(mm && ee ? 'sh-b' : mm ? 'sh-m' : 'sh-e');
+          if (!cc.inSet) cls.push('ghost');
+          if (cc.ov) cls.push('ov');
+          ci = [['утро', mm], ['вечер', ee]].filter(x => x[1]).map(([x]) => {
+            const n = courierOn({ ...o, courDays: st.courDays }, d, x) || '', own = !!st.courDays[isoOf(rideDay(d, x)) + '|' + x];
+            return `<b class="ci${own ? ' own' : ''}" style="background:${n ? personColor('couriers', n) : '#d64541'}" title="${rideText(d, x)} (на ${fmtS(d + 1)}): ${esc(n || 'без курьера')}">${esc(n ? abbr(n) : '?')}</b>`;
+          }).join('');
+        }
+      } else if (sm) { // цвет дня доставки: жёлтый — утро, коричневый — вечер, пополам — оба. Утро — пакет, приготовленный накануне
         const cm = cookAt(pend, d - 1), ce = cookAt(pend, d);
         const mm = !frz(d - 1) && cm.sh.includes('утро'), ee = !frz(d) && ce.sh.includes('вечер');
         fz = !mm && !ee && ((frz(d - 1) && wantAt(d - 1, 'утро')) || (frz(d) && wantAt(d, 'вечер')));
@@ -2352,7 +2578,7 @@ function openFreeze(o, mode = 'range') {
           if ((mm && cm.ov) || (ee && ce.ov)) cls.push('ov');
           ci = [['утро', d - 1, mm], ['вечер', d, ee]].filter(x => x[2]).map(([x, c]) => {
             const n = courierOn({ ...o, courDays: st.courDays }, c, x) || '', own = !!st.courDays[isoOf(d) + '|' + x];
-            return `<b class="ci${own ? ' own' : ''}" style="background:${n ? personColor('couriers', n) : '#d64541'}" title="${x} ${fmtS(d)}: ${esc(n || 'без курьера')}">${esc(n ? abbr(n) : '?')}</b>`;
+            return `<b class="ci${own ? ' own' : ''}" style="background:${n ? personColor('couriers', n) : '#d64541'}" title="${x} ${fmtS(d)} (на ${fmtS(c + 1)}): ${esc(n || 'без курьера')}">${esc(n ? abbr(n) : '?')}</b>`;
           }).join('');
         }
       }
@@ -2361,11 +2587,11 @@ function openFreeze(o, mode = 'range') {
       if (wo) cls.push('wo');
       if (d < TODAY || doneToday) cls.push('past');
       if (d === TODAY) cls.push('today');
-      if (d === dTo && pend.list.length) cls.push('end');
-      if (d === dFrom) cls.push('st');
-      if (sel && d >= sel[0] && d <= sel[1]) cls.push('sel');
-      const no = nums;
-      cells += `<button type="button" class="${cls.join(' ')}" data-day="${d}" title="${fmt(d)}, ${WD_FULL[wdOf(d)]}${no ? ' · доставка №' + no : ''}${fz ? ' · заморозка' : ''}">
+      if (k0 === dTo && pend.list.length) cls.push('end');
+      if (k0 === dFrom) cls.push('st');
+      if (sel && k0 >= sel[0] && k0 <= sel[1]) cls.push('sel');
+      const no = nums, cookV = st.view === 'cook';
+      cells += `<button type="button" class="${cls.join(' ')}" data-day="${d}" title="${cookV ? 'готовим ' : ''}${fmt(d)}, ${WD_FULL[wdOf(d)]}${no ? (cookV ? ' · пакет №' : ' · доставка №') + no : ''}${fz ? ' · заморозка' : ''}">
         <span>${new Date(d * DAY).getUTCDate()}</span>${fz ? '<i></i>' : no ? `<i>${no}</i>` : ''}${ci ? `<em class="ci-w">${ci}</em>` : ''}</button>`;
     }
     return `<div class="cal-m"><div class="cal-title">${MONTHS_FULL[d0.getUTCMonth()]} ${d0.getUTCFullYear()}</div>
@@ -2379,12 +2605,16 @@ function openFreeze(o, mode = 'range') {
     for (const [a, b] of rs) frozenDays += b - a + 1;
     const nowFz = rs.find(([a, b]) => TODAY >= a && TODAY <= b);
     const PAINTS = [['mfull', 'Утро — вся ячейка', 'sh-m'], ['mhalf', 'Утро — левая половина', 'sh-lh'], ['efull', 'Вечер — вся ячейка', 'sh-e'], ['ehalf', 'Вечер — правая половина', 'sh-rh'], ['erase', 'Как в заказе', '']];
-    const hint = st.mode === 'shifts'
-      ? 'Выберите кисть и закрашивайте дни (можно водить мышью с зажатой кнопкой). <b>Жёлтый — утро, коричневый — вечер</b>; левая жёлтая + правая коричневая половины — в этот день оба пакета (утро и вечер). Каждый пакет — один день программы. <b>Дни — даты доставки:</b> утренний пакет (его готовят накануне) стоит в календаре на день, когда его привозят утром.'
+    const cookV = st.view === 'cook', sh = off();
+    const viewHint = cookV ? 'Клетки — <b>дни готовки</b>. ' : `Клетки — <b>дни доставки</b>${sh ? ' (утренний пакет готовят накануне — программа сама сдвинет готовку на день раньше)' : ''}. `;
+    const hint = st.mode === 'shifts' && cookV
+      ? 'Выберите кисть и закрашивайте дни. Клетки — <b>дни готовки</b>: что кухня готовит в этот день. <b>Жёлтый ☀ — пакет на утро следующего дня, коричневый ☾ — пакет на вечер этого дня</b>; оба — на следующее число. Каждый пакет — один день программы. Если в один день получится 2 пакета — программа спросит. Запутались — «❓ Подсказка».'
+      : st.mode === 'shifts'
+      ? 'Выберите кисть и закрашивайте дни (можно водить мышью с зажатой кнопкой). <b>Жёлтый — утро, коричневый — вечер</b>; левая жёлтая + правая коричневая половины — в этот день оба пакета (утро и вечер). Каждый пакет — один день программы. <b>Дни — даты доставки:</b> утренний пакет (его готовят накануне) стоит в календаре на день, когда его привозят утром. Если в один день готовки получится 2 пакета — программа спросит. Запутались — «❓ Подсказка».'
       : st.mode === 'range'
-      ? (st.anchor === null ? 'Нажмите на <b>первый</b> день заморозки, затем на <b>последний</b>. Клик по голубому дню снимает эту заморозку целиком.'
-        : `Начало: <b>${fmt(st.anchor)}</b> — теперь нажмите на последний день заморозки. <a data-cm="cancel">Отменить</a>`)
-      : 'Нажимайте на отдельные дни: обычный день → заморозить, голубой → разморозить.';
+      ? viewHint + (st.anchor === null ? 'Нажмите на <b>первый</b> день заморозки, затем на <b>последний</b>. Клик по голубому дню снимает эту заморозку целиком.'
+        : `Начало: <b>${fmt(st.anchor + sh)}</b> — теперь нажмите на последний день заморозки. <a data-cm="cancel">Отменить</a>`)
+      : viewHint + 'Нажимайте на отдельные дни: обычный день → заморозить, голубой → разморозить.';
     $('#calBox', root).innerHTML = `
       <div class="row" style="justify-content:space-between">
         ${onlyShifts ? '<b>Смены доставки</b>' : `<div class="chips">
@@ -2393,26 +2623,28 @@ function openFreeze(o, mode = 'range') {
           <button class="${st.mode === 'shifts' ? 'on' : ''}" data-cm="mode" data-v="shifts">Настроить смены доставки</button>
         </div>`}
         <div class="row">
+          ${st.mode === 'shifts' ? '<button class="btn btn-sm" data-cm="help" title="Когда готовят и когда везут — наглядно">❓ Подсказка</button>' : ''}
           <button class="btn btn-icon" data-cm="month" data-v="-1">‹</button>
           <button class="btn btn-sm" data-cm="month" data-v="0">Сегодня</button>
           <button class="btn btn-icon" data-cm="month" data-v="1">›</button>
         </div>
       </div>
+      <div class="chips" style="margin:8px 0 4px">${[['deliv', 'По дням доставки'], ['cook', 'По дням готовки']].map(([v, l]) => `<button class="${st.view === v ? 'on' : ''}" data-cm="view" data-v="${v}">${l}</button>`).join('')}</div>
       <div class="cal-hint">${hint}</div>
       ${st.mode === 'shifts' && canCour ? `<div class="cal-hint"><b>Курьер:</b> выберите курьера и нажимайте на дни — его инициал появится на пакете.
-        ☀ утренний пакет курьер везёт утром этого дня, ☾ вечерний — вечером этого дня. Постоянный курьер — <b>${esc(o.courier || 'не назначен')}</b>.</div>
+        ${cookV ? '☀ утренний пакет курьер везёт на следующее утро, ☾ вечерний — в этот же вечер' : '☀ утренний пакет курьер везёт утром этого дня, ☾ вечерний — вечером этого дня'}. Постоянный курьер — <b>${esc(o.courier || 'не назначен')}</b>.</div>
       <div class="row paint-tools"><div class="chips">${[['both', 'Все пакеты дня'], ['утро', '☀ Утро'], ['вечер', '☾ Вечер']].map(([v, l]) => `<button class="${st.cshift === v ? 'on' : ''}" data-cm="cshift" data-v="${v}">${l}</button>`).join('')}</div>
         ${curNames.map(n => `<button class="paint-btn ${st.paint === 'c:' + n ? 'on' : ''}" data-cm="paint" data-v="c:${esc(n)}"><i class="pb ci-pb" style="background:${personColor('couriers', n)}">${esc(abbr(n))}</i>${esc(n)}${n === o.courier ? ' (постоянный)' : ''}</button>`).join('')}
         <button class="paint-btn ${st.paint === 'c:' ? 'on' : ''}" data-cm="paint" data-v="c:"><i class="pb"></i>Курьер как обычно</button></div>` : ''}
       ${st.mode === 'shifts' && canShift ? `<div class="row paint-tools">${PAINTS.map(([v, l, c]) => `<button class="paint-btn ${c} ${st.paint === v ? 'on' : ''}" data-cm="paint" data-v="${v}" title="${l}"><i class="pb ${c}"></i>${l}</button>`).join('')}</div>` : ''}
       <div class="cal">${monthHtml(st.month, pend, rs, skipSet)}${monthHtml(addMonthsDn(st.month, 1), pend, rs, skipSet)}</div>
-      <div class="cal-legend">${st.mode === 'shifts' ? '<span><i class="lg sh-m"></i>утро</span><span><i class="lg sh-e"></i>вечер</span><span><i class="lg sh-b"></i>утро + вечер (2 пакета)</span>' : '<span><i class="lg dl"></i>доставка (№ дня)</span>'}<span><i class="lg fz"></i>заморозка</span>
+      <div class="cal-legend">${st.mode === 'shifts' ? '<span><i class="lg sh-m"></i>утро</span><span><i class="lg sh-e"></i>вечер</span><span><i class="lg sh-b"></i>утро + вечер (2 пакета)</span>' : `<span><i class="lg dl"></i>${cookV ? 'готовка' : 'доставка'} (№ дня)</span>`}<span><i class="lg fz"></i>заморозка</span>
         <span><i class="lg wo"></i>нет доставки по дню недели</span><span><i class="lg end"></i>последний день</span><span><i class="lg today"></i>сегодня</span></div>
       <div class="preview mt">${Object.keys(st.dayTimes).length ? `Дней со своими сменами: <b>${Object.keys(st.dayTimes).length}</b> · пакетов по заказу: <b>${o.days}</b> · ` : ''}Заморожено дней: <b>${frozenDays}</b>${st.skips.length ? ` · разовых пропусков: <b>${st.skips.length}</b>` : ''} ·
         окончание: <b>${fmt(pend.end)}</b>${pend.end !== orig.end ? ` <span class="muted">(было ${fmt(orig.end)})</span>` : ''}</div>
-      ${onlyShifts ? '' : `${rs.length || st.skips.length ? `<div class="row mt">${rs.map(([a, b], i) => `<span class="tag frozen">${fmtS(a)}${a !== b ? '–' + fmtS(b) : ''}
+      ${onlyShifts ? '' : `${rs.length || st.skips.length ? `<div class="row mt">${rs.map(([a, b], i) => `<span class="tag frozen">${fmtS(a + sh)}${a !== b ? '–' + fmtS(b + sh) : ''}
           <a data-cm="delRange" data-i="${i}" title="Снять">✕</a></span>`).join('')}
-        ${st.skips.map(s => `<span class="tag">пропуск ${fmtS(dn(s))} <a data-cm="delSkip" data-v="${esc(s)}">✕</a></span>`).join('')}</div>` : ''}
+        ${st.skips.map(s => `<span class="tag">пропуск ${fmtS(dn(s) + sh)} <a data-cm="delSkip" data-v="${esc(s)}">✕</a></span>`).join('')}</div>` : ''}
       <div class="row mt">
         ${nowFz ? '<button class="btn btn-sm btn-green" data-cm="unfreeze">Разморозить с завтра</button>' : ''}
         ${rs.some(([, b]) => b > TODAY) ? '<button class="btn btn-sm" data-cm="clearFuture">Снять все будущие заморозки</button>' : ''}
@@ -2420,7 +2652,7 @@ function openFreeze(o, mode = 'range') {
   };
   openModal({
     wide: true,
-    title: (onlyShifts ? 'Смены доставки — ' : 'Заморозка и смены — ') + (cl ? cl.name : ''),
+    title: (onlyShifts ? 'Смены доставки — ' : 'Заморозка и смены — ') + (cl ? cl.name : opt.title || ''),
     badge: `<span class="tag">${esc(progLabel(o.program))} · ${o.days} дн. · ${esc(orderDaysText(o))}</span>`,
     body: '<div id="calBox"></div>',
     foot: `<button class="btn" data-act="closeModal">Отмена</button><button class="btn btn-green" data-cm="save">Сохранить</button>`,
@@ -2443,7 +2675,7 @@ function openFreeze(o, mode = 'range') {
         const d = +c.dataset.day;
         if (d === st.last) return true;
         st.last = d;
-        paintDay(d);
+        paintDay(d, root);
         draw(root);
         return true;
       };
@@ -2453,13 +2685,13 @@ function openFreeze(o, mode = 'range') {
       root.addEventListener('mouseover', e => {
         if (st.mode !== 'range' || st.anchor === null) return;
         const c = e.target.closest('[data-day]');
-        if (c && +c.dataset.day !== st.hover) { st.hover = +c.dataset.day; draw(root); }
+        if (c && +c.dataset.day - off() !== st.hover) { st.hover = +c.dataset.day - off(); draw(root); }
       });
       root.addEventListener('click', e => {
         const day = e.target.closest('[data-day]');
         if (day && st.mode === 'shifts') return; // в режиме смен дни красятся по нажатию мыши
         if (day) {
-          const d = +day.dataset.day;
+          const d = +day.dataset.day - off(); // заморозки хранятся по дням готовки
           const rs = ranges();
           const hit = rs.findIndex(([a, b]) => d >= a && d <= b);
           if (st.mode === 'range') {
@@ -2488,6 +2720,8 @@ function openFreeze(o, mode = 'range') {
         const cm = b.dataset.cm;
         if (onlyShifts && ['mode', 'delRange', 'delSkip', 'unfreeze', 'clearFuture'].includes(cm)) return;
         if (cm === 'mode') { st.mode = b.dataset.v; st.anchor = null; st.hover = null; }
+        else if (cm === 'view') { st.view = b.dataset.v; lsSet('eh.shView', st.view); st.anchor = null; st.hover = null; }
+        else if (cm === 'help') { openShiftHelp({ ...o, freezes: normFreezes(st.freezes), skips: st.skips, dayTimes: Object.keys(st.dayTimes).length ? st.dayTimes : undefined }); return; }
         else if (cm === 'paint') st.paint = b.dataset.v;
         else if (cm === 'cshift') st.cshift = b.dataset.v;
         else if (cm === 'cancel') { st.anchor = null; st.hover = null; }
@@ -2500,6 +2734,7 @@ function openFreeze(o, mode = 'range') {
           st.skips = st.skips.filter(s => dn(s) <= TODAY);
         } else if (cm === 'save') {
           const { nf, shChanged, cd, cdChanged, any } = pending();
+          if (opt.onSave) { if (any) opt.onSave({ ...st.dayTimes }); closeModal(); return; }
           if (!any) { closeModal(); return; }
           const past = nf.filter(f => dn(f.from) < TODAY && !o.freezes.some(g => g.from === f.from && g.to === f.to));
           const endWas = calc(o).end;
@@ -7746,7 +7981,7 @@ const ACT = {
     const own = Object.keys(o.dayTimes || {}).filter(x => dn(x) >= TODAY).length + Object.keys(o.wdTimes || {}).length;
     confirmBox('Время доставки', `<b>${esc(cl?.name || '')}</b>: ${esc(o.time)} → <b>${to}</b> — для всего заказа.${own ? ' Дни, отдельно настроенные в «Сменах доставки», останутся как есть.' : ''}`, `Перевести на ${to}`, () => {
       audit(`Время доставки ${cl?.name || ''}: ${o.time} → ${to}`, { kind: 'order', cid: o.clientId });
-      o.time = to;
+      setTime(o, to);
       touch(o);
       commit(`Время доставки: ${cl?.name || ''}, ${progLabel(o.program)} — ${to === 'вечер' ? 'утро → вечер' : 'вечер → утро'}`);
       toast('Время доставки: ' + to, 'ok');
