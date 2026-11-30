@@ -8,6 +8,7 @@
 const DAY = 86400000;
 const WD = ['ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СБ', 'ВС'];
 const WD_FULL = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'];
+const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 const MONTHS_FULL = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
 const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 const STATUS = { active: 'ДЕЙСТВУЮЩИЙ', idle: 'НЕ ПИТАЕТСЯ', archive: 'АРХИВ' };
@@ -2536,6 +2537,7 @@ function openFreeze(o, mode = 'range', opt = {}) {
     const dFrom = dv ? Math.min(...rides) : pend.start, dTo = dv ? Math.max(...rides) : pend.end;
     const frz = c => rs.some(([a, b]) => c >= a && c <= b);
     let cells = '<span class="cal-e"></span>'.repeat(wdOf(m));
+    const weeks = [''];
     for (let d = m; d < m + days; d++) {
       const k0 = d - sh; // заморозка «по дням доставки»: клетка — день доставки, в базе — день готовки
       let fz = frz(k0), sk = skipSet.has(k0), wo = o.dayMode !== 'custom' && !dayAllowed(o, k0);
@@ -2543,7 +2545,7 @@ function openFreeze(o, mode = 'range', opt = {}) {
       if (k0 >= dFrom && k0 <= dTo) cls.push('in');
       if (pend.set.has(k0) && !sm) cls.push('dl');
       let nums = pend.set.has(k0) ? countLE(pend.list, k0) : '';
-      let ci = '', doneToday = false;
+      let ci = '', doneToday = false, arrow = '';
       if (sm && st.view === 'cook') { // день готовки: ☀ пакет на утро завтра, ☾ пакет на вечер сегодня
         const cc = cookAt(pend, d), mm = !frz(d) && cc.sh.includes('утро'), ee = !frz(d) && cc.sh.includes('вечер');
         fz = !mm && !ee && frz(d) && (wantAt(d, 'утро') || wantAt(d, 'вечер'));
@@ -2552,8 +2554,12 @@ function openFreeze(o, mode = 'range', opt = {}) {
         const num = [];
         if (cc.inSet) cc.sh.forEach((x, j) => { if ((x === 'утро' && mm) || (x === 'вечер' && ee)) num.push(cc.lo + j + 1); });
         nums = num.length > 1 ? `${Math.min(...num)}·${Math.max(...num)}` : num[0] ?? '';
+        if (mm || ee) cls.push(mm && ee ? 'sh-b' : mm ? 'sh-m' : 'sh-e'); // жёлтый — утро, коричневый — вечер, пополам — оба
+        if (mm) { // стрелка к следующему дню; у воскресенья и последнего дня месяца — внутри клетки
+          const nx = new Date((d + 1) * DAY);
+          arrow = `<b class="ck-arr${cc.inSet ? '' : ' ghost'}" title="Готовим ${fmtS(d)} → везут утром ${fmtS(d + 1)}">утром на<br>${nx.getUTCDate()} ${MONTHS_GEN[nx.getUTCMonth()]}</b>`;
+        }
         if (mm || ee) {
-          cls.push(mm && ee ? 'sh-b' : mm ? 'sh-m' : 'sh-e');
           if (!cc.inSet) cls.push('ghost');
           if (cc.ov) cls.push('ov');
           ci = [['утро', mm], ['вечер', ee]].filter(x => x[1]).map(([x]) => {
@@ -2590,10 +2596,16 @@ function openFreeze(o, mode = 'range', opt = {}) {
       if (k0 === dTo && pend.list.length) cls.push('end');
       if (k0 === dFrom) cls.push('st');
       if (sel && k0 >= sel[0] && k0 <= sel[1]) cls.push('sel');
-      const no = nums, cookV = st.view === 'cook';
-      cells += `<button type="button" class="${cls.join(' ')}" data-day="${d}" title="${cookV ? 'готовим ' : ''}${fmt(d)}, ${WD_FULL[wdOf(d)]}${no ? (cookV ? ' · пакет №' : ' · доставка №') + no : ''}${fz ? ' · заморозка' : ''}">
-        <span>${new Date(d * DAY).getUTCDate()}</span>${fz ? '<i></i>' : no ? `<i>${no}</i>` : ''}${ci ? `<em class="ci-w">${ci}</em>` : ''}</button>`;
+      const no = nums, cookV = st.view === 'cook', cv = sm && cookV;
+      const btn = `<button type="button" class="${cls.join(' ')}" data-day="${d}" title="${cookV ? 'готовим ' : ''}${fmt(d)}, ${WD_FULL[wdOf(d)]}${no ? (cookV ? ' · пакет №' : ' · доставка №') + no : ''}${fz ? ' · заморозка' : ''}">
+        ${cv ? `<small class="ck-wd">${WD[wdOf(d)]}</small>` : ''}<span>${new Date(d * DAY).getUTCDate()}</span>${fz ? '<i></i>' : no ? `<i>${no}</i>` : ''}${ci ? `<em class="ci-w">${ci}</em>` : ''}</button>`;
+      if (!cv) { cells += btn; continue; }
+      // по дням готовки — неделя строкой: между днями стрелка «утром на …», без стрелки квадратики стоят рядом
+      weeks[weeks.length - 1] += btn + arrow;
+      if (wdOf(d) === 6) weeks.push('');
     }
+    if (sm && st.view === 'cook') return `<div class="cal-m"><div class="cal-title">${MONTHS_FULL[d0.getUTCMonth()]} ${d0.getUTCFullYear()}</div>
+      ${weeks.filter(Boolean).map(w => `<div class="ck-row">${w}</div>`).join('')}</div>`;
     return `<div class="cal-m"><div class="cal-title">${MONTHS_FULL[d0.getUTCMonth()]} ${d0.getUTCFullYear()}</div>
       <div class="cal-g">${WD.map(w => `<span class="cal-h">${w}</span>`).join('')}${cells}</div></div>`;
   };
@@ -2608,7 +2620,7 @@ function openFreeze(o, mode = 'range', opt = {}) {
     const cookV = st.view === 'cook', sh = off();
     const viewHint = cookV ? 'Клетки — <b>дни готовки</b>. ' : `Клетки — <b>дни доставки</b>${sh ? ' (утренний пакет готовят накануне — программа сама сдвинет готовку на день раньше)' : ''}. `;
     const hint = st.mode === 'shifts' && cookV
-      ? 'Выберите кисть и закрашивайте дни. Клетки — <b>дни готовки</b>: что кухня готовит в этот день. <b>Жёлтый ☀ — пакет на утро следующего дня, коричневый ☾ — пакет на вечер этого дня</b>; оба — на следующее число. Каждый пакет — один день программы. Если в один день получится 2 пакета — программа спросит. Запутались — «❓ Подсказка».'
+      ? 'Выберите кисть и закрашивайте дни. Клетки — <b>дни готовки</b>: что кухня готовит в этот день. <b>Жёлтый ☀ — утренний пакет, стрелка «утром на …» показывает, на какое утро его везут; коричневый ☾ — пакет везут в этот же вечер.</b> Каждый пакет — один день программы. Если в один день получится 2 пакета — программа спросит. Запутались — «❓ Подсказка».'
       : st.mode === 'shifts'
       ? 'Выберите кисть и закрашивайте дни (можно водить мышью с зажатой кнопкой). <b>Жёлтый — утро, коричневый — вечер</b>; левая жёлтая + правая коричневая половины — в этот день оба пакета (утро и вечер). Каждый пакет — один день программы. <b>Дни — даты доставки:</b> утренний пакет (его готовят накануне) стоит в календаре на день, когда его привозят утром. Если в один день готовки получится 2 пакета — программа спросит. Запутались — «❓ Подсказка».'
       : st.mode === 'range'
@@ -2637,8 +2649,9 @@ function openFreeze(o, mode = 'range', opt = {}) {
         ${curNames.map(n => `<button class="paint-btn ${st.paint === 'c:' + n ? 'on' : ''}" data-cm="paint" data-v="c:${esc(n)}"><i class="pb ci-pb" style="background:${personColor('couriers', n)}">${esc(abbr(n))}</i>${esc(n)}${n === o.courier ? ' (постоянный)' : ''}</button>`).join('')}
         <button class="paint-btn ${st.paint === 'c:' ? 'on' : ''}" data-cm="paint" data-v="c:"><i class="pb"></i>Курьер как обычно</button></div>` : ''}
       ${st.mode === 'shifts' && canShift ? `<div class="row paint-tools">${PAINTS.map(([v, l, c]) => `<button class="paint-btn ${c} ${st.paint === v ? 'on' : ''}" data-cm="paint" data-v="${v}" title="${l}"><i class="pb ${c}"></i>${l}</button>`).join('')}</div>` : ''}
-      <div class="cal">${monthHtml(st.month, pend, rs, skipSet)}${monthHtml(addMonthsDn(st.month, 1), pend, rs, skipSet)}</div>
-      <div class="cal-legend">${st.mode === 'shifts' ? '<span><i class="lg sh-m"></i>утро</span><span><i class="lg sh-e"></i>вечер</span><span><i class="lg sh-b"></i>утро + вечер (2 пакета)</span>' : `<span><i class="lg dl"></i>${cookV ? 'готовка' : 'доставка'} (№ дня)</span>`}<span><i class="lg fz"></i>заморозка</span>
+      ${st.mode === 'shifts' && cookV ? `<div class="cal cv1">${monthHtml(st.month, pend, rs, skipSet)}</div>` // стрелкам нужен проход между днями — один месяц
+        : `<div class="cal">${monthHtml(st.month, pend, rs, skipSet)}${monthHtml(addMonthsDn(st.month, 1), pend, rs, skipSet)}</div>`}
+      <div class="cal-legend">${st.mode === 'shifts' && cookV ? '<span><i class="lg sh-m"></i>☀ утро — стрелка: везут на следующее утро</span><span><i class="lg sh-e"></i>☾ вечер — везут в этот же вечер</span><span><i class="lg sh-b"></i>2 пакета</span>' : st.mode === 'shifts' ? '<span><i class="lg sh-m"></i>утро</span><span><i class="lg sh-e"></i>вечер</span><span><i class="lg sh-b"></i>утро + вечер (2 пакета)</span>' : `<span><i class="lg dl"></i>${cookV ? 'готовка' : 'доставка'} (№ дня)</span>`}<span><i class="lg fz"></i>заморозка</span>
         <span><i class="lg wo"></i>нет доставки по дню недели</span><span><i class="lg end"></i>последний день</span><span><i class="lg today"></i>сегодня</span></div>
       <div class="preview mt">${Object.keys(st.dayTimes).length ? `Дней со своими сменами: <b>${Object.keys(st.dayTimes).length}</b> · пакетов по заказу: <b>${o.days}</b> · ` : ''}Заморожено дней: <b>${frozenDays}</b>${st.skips.length ? ` · разовых пропусков: <b>${st.skips.length}</b>` : ''} ·
         окончание: <b>${fmt(pend.end)}</b>${pend.end !== orig.end ? ` <span class="muted">(было ${fmt(orig.end)})</span>` : ''}</div>
