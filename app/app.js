@@ -835,7 +835,9 @@ function viewClients() {
     return `<div class="page-head"><h1>Клиенты</h1><div class="spacer"></div>
       <button class="btn btn-green" data-act="newClient">+ Новый клиент</button></div>
       <div class="card empty"><div style="font-size:20px;margin-bottom:8px">База пока пустая</div>
-      Добавьте первого клиента или загрузите старую Excel-базу во вкладке <a data-act="nav" data-view="cloud">«Облако»</a>.</div>`;
+      Добавьте первого клиента или загрузите старую Excel-базу во вкладке <a data-act="nav" data-view="cloud">«Облако»</a>.
+      <div class="row" style="justify-content:center;gap:8px;margin-top:14px"><button class="btn" data-act="pickFile">Загрузить клиентов из Excel</button>
+        <button class="btn" data-act="clientsTemplate">Пустая таблица для новых клиентов</button></div></div>`;
   }
   return `
   <div class="page-head">
