@@ -1130,6 +1130,16 @@ body.dark .t.dl-t th, body.dark .t.dl-t td { border-color: #59606b; }
   border-radius: 0 0 12px 12px; display: flex; align-items: center; gap: 10px; font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,.2); }
 .side-tool.on { background: #7b4fa8; color: #fff; }
 /* «Смены доставки»: инициал курьера на пакете */
+/* смены «по дням готовки»: один месяц, неделя — строка; утренний пакет — стрелка --> между квадратиками, надпись над ней; без стрелки квадратики рядом */
+.cal.cv1 { grid-template-columns: 1fr; }
+.ck-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.ck-row .cal-d { flex: 0 0 66px; width: 66px; height: 54px; }
+.ck-row .cal-d > span { display: block; margin-top: 6px; }
+.ck-wd { position: absolute; top: 3px; left: 0; right: 0; font-size: 9px; font-weight: 600; opacity: .7; }
+.ck-arr { position: relative; flex: 0 0 64px; width: 64px; transform: translateY(-50%); pointer-events: none; color: #7a5600; font-size: 9px; line-height: 1.15; font-weight: 700; text-transform: uppercase; white-space: nowrap; text-align: center; padding: 0 8px 2px 0; border-bottom: 2px solid #d9a400; }
+.ck-arr::after { content: ''; position: absolute; right: -3px; bottom: -6px; border-top: 5px solid transparent; border-bottom: 5px solid transparent; border-left: 9px solid #d9a400; } /* наконечник --> */
+.ck-arr.ghost { opacity: .5; }
+.ck-arr.lg-arr { display: inline-block; width: auto; transform: none; margin-right: 6px; padding: 0 14px 2px 0; }
 .cal-d .ci-w { position: absolute; left: 4px; top: 3px; display: flex; gap: 2px; }
 .cal-d .ci { font-size: 10px; font-weight: 700; color: #fff; border-radius: 5px; padding: 0 3px; line-height: 14px; box-shadow: 0 0 0 1px rgba(255,255,255,.75); text-shadow: none; }
 .cal-d .ci.own { box-shadow: 0 0 0 2px #fff; }
