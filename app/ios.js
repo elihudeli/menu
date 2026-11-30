@@ -357,12 +357,36 @@
   }
   // сайт-версия: заблокировали или удалили — стираем всё (база, ключи, настройка) и возвращаемся к экрану ссылки;
   // метка этой ссылки запоминается — старая ссылка больше не пустит, новая из «Установщика» — пустит
-  async function wipeAll(why) {
-    const gone = [...new Set([...(store.json('gone.json').inst || []), inst || store.json('local.json').inst].filter(Boolean))];
+  async function wipeAll(why, ban = true) {
+    const gone = [...new Set([...(store.json('gone.json').inst || []), ban && (inst || store.json('local.json').inst)].filter(Boolean))];
     for (const k of [...mem.keys()]) await store.del(k);
     await store.writeJson('gone.json', { inst: gone, msg: why });
     location.replace(location.pathname); // без старой ссылки в адресе
     await new Promise(() => {});
+  }
+
+  // «Удалиться из программы» — сам, не блокировка: своё в облако, программу отдать, себя убрать из списка устройств,
+  // всё стереть; ссылка из «Установщика» пустит снова
+  async function leave() {
+    if (await localDirty() && !(st.mode === 'owner' && !st.needMerge && await push()))
+      throw new Error('Есть изменения, которые ещё не ушли в облако. Возьмите программу (или дождитесь, пока она объединит изменения) и нажмите ещё раз');
+    if (await readRemote(true) && headState.lock && headState.lock.machine === local.machine)
+      await write({ ...headState, lock: null }, 'Программа свободна (удалился из программы) · ' + who, null, false);
+    try { // список устройств — не главное
+      const name = local.machine + '.json';
+      for (let a = 0; a < 4; a++) {
+        const h = await head('devices');
+        if (!h) break;
+        const ent = await entries(await treeOf(h));
+        if (!(name in ent)) break;
+        delete ent[name];
+        try { await setRef('devices', await mkCommit('Удалился из программы · ' + who, await mkTree(ent), h), false, false); break; } catch (e) {
+          if (e.code !== 422 || a === 3) throw e;
+          await new Promise(r => setTimeout(r, 500 + 1000 * a));
+        }
+      }
+    } catch { /* не важно */ }
+    await wipeAll('Вы удалились из программы. Чтобы вернуться, откройте ссылку из «Установщика» ещё раз.', false);
   }
 
   /* ---------------------------------------------------------------- отдать / взять программу, копии базы */
@@ -490,6 +514,7 @@
       case 'merged': local.rev = Math.max(+q.rev || 0, local.rev || 0); await saveLocal(); st.needMerge = 0; wake(); break;
       case 'now': wake(); break;
       case 'release': await serial(release); break;
+      case 'leave': await serial(leave); break;
       case 'take': holdOff = false; await serial(step); break;
       case 'force': await serial(forceTake); break;
       case 'devices': return { ...status(), ...await devices() };
