@@ -2439,8 +2439,24 @@ function openFreeze(o, mode = 'range', opt = {}) {
     if (s.M === b.M && s.E === b.E) delete st.dayTimes[iso];
     else st.dayTimes[iso] = s.M && s.E ? 'both' : s.M ? 'утро' : s.E ? 'вечер' : 'none';
   };
+  // кнопка «Предупреждать» в сменах — выключают те, кто понимает логику и красит много дней разом (на этом устройстве)
+  const noWarn = () => lsGet('eh.shNoWarn') === '1';
+  // пакет в день, когда по заказу для клиента не готовят (его выходной) — «как-то нелогично»
+  const askOff = (c, x, go, root) => {
+    if (noWarn()) return go();
+    st.painting = false;
+    const N = c + 1, what = x === 'M' ? `☀ утром ${fmtS(N)}` : `☾ вечером ${fmtS(c)}`;
+    openModal({
+      title: 'Как-то нелогично',
+      body: `<p>По заказу у клиента выходной: <b>${fmtS(c)} (${WD_FULL[wdOf(c)]}) для него не готовят</b> — ${o.time === 'утро' ? `нет доставки утром ${fmtS(N)} (${WD_FULL[wdOf(N)]})` : `нет доставки вечером ${fmtS(c)}`}. Дни доставки: ${esc(orderDaysText(o))}.</p>
+        <p>Вы ставите пакет ${what} — это пакет на <b>${fmt(N)}</b> (${WD_FULL[wdOf(N)]}). Точно так?</p>`,
+      foot: `<button class="btn" data-act="closeModal">Отмена</button><button class="btn btn-green" data-m="ok" title="Только в этот день — заказ и выходные клиента не меняются">Сделать исключение</button>`,
+      onMount(r) { $('[data-m="ok"]', r).addEventListener('click', () => { closeModal(); go(); draw(root); }); },
+    });
+  };
   // в день готовки c получилось 2 пакета на c+1 (☾ вечером c и ☀ утром c+1) — спрашиваем, точно ли так
   const askTwin = (c, x, apply, root) => {
+    if (noWarn()) { apply(false); draw(root); return; }
     st.painting = false;
     const N = c + 1, want = x === 'M' ? `☀ утром ${fmtS(N)}` : `☾ вечером ${fmtS(c)}`, drop = x === 'M' ? `вечером ${fmtS(c)}` : `утром ${fmtS(N)}`;
     openModal({
@@ -2486,7 +2502,9 @@ function openFreeze(o, mode = 'range', opt = {}) {
       if (one) n[x === 'M' ? 'E' : 'M'] = false; // 1 пакет: оставляем только то, что просили
       if (n.M !== w.M || n.E !== w.E) setME(c, n);
     };
-    if (M && E && !(w.M && w.E) && t !== 'erase') askTwin(c, x, apply, root); else apply(false);
+    const go = () => (M && E && !(w.M && w.E) && t !== 'erase' ? askTwin(c, x, apply, root) : apply(false));
+    const add = M && !w.M ? 'M' : E && !w.E ? 'E' : '';
+    if (add && o.dayMode !== 'custom' && !planned(c)) askOff(c, add, go, root); else go();
   };
   // заморозка в виде «по дням доставки»: у утреннего клиента клетка доставки d — день готовки d-1
   const off = () => (st.mode !== 'shifts' && st.view === 'deliv' && o.time === 'утро' ? 1 : 0);
@@ -2516,10 +2534,16 @@ function openFreeze(o, mode = 'range', opt = {}) {
     const apply = one => {
       for (const [c, n, w, x] of parts) {
         if (one && n.M && n.E && !(w.M && w.E)) n[x === 'M' ? 'E' : 'M'] = false; // 1 пакет: вторую половину этого дня готовки убираем
+        // день готовки опустел, а вторую его половину раньше убрали ради этой (вечер 02.12 вместо утра 03.12):
+        // вернули 02.12 на утро — пакет возвращается на утро 03.12, как в заказе
+        const y = x === 'M' ? 'E' : 'M';
+        if (!n.M && !n.E && (w.M || w.E) && !w[y] && base(c)[y]) n[y] = true;
         if (n.M !== w.M || n.E !== w.E) setME(c, n);
       }
     };
-    if (twin) askTwin(twin[0], twin[3], apply, root); else apply(false);
+    const go = () => (twin ? askTwin(twin[0], twin[3], apply, root) : apply(false));
+    const offDay = o.dayMode !== 'custom' && parts.find(([c, n, w]) => ((n.M && !w.M) || (n.E && !w.E)) && !planned(c));
+    if (offDay) askOff(offDay[0], offDay[1].M && !offDay[2].M ? 'M' : 'E', go, root); else go();
   };
   const cookAt = (pend, c) => { // что готовят в день c (в порядке расчёта заказа)
     const ov = st.dayTimes[isoOf(c)], lo = countLE(pend.list, c - 1), inSet = pend.set.has(c);
@@ -2550,7 +2574,7 @@ function openFreeze(o, mode = 'range', opt = {}) {
         const cc = cookAt(pend, d), mm = !frz(d) && cc.sh.includes('утро'), ee = !frz(d) && cc.sh.includes('вечер');
         fz = !mm && !ee && frz(d) && (wantAt(d, 'утро') || wantAt(d, 'вечер'));
         sk = !mm && !ee && !fz && skipSet.has(d) && (wantAt(d, 'утро') || wantAt(d, 'вечер'));
-        wo = o.dayMode !== 'custom' && !dayAllowed(o, d);
+        wo = o.dayMode !== 'custom' && !dayAllowed(o, d) && !mm && !ee; // исключение в выходной — клетка цветная, не штрихованная
         const num = [];
         if (cc.inSet) cc.sh.forEach((x, j) => { if ((x === 'утро' && mm) || (x === 'вечер' && ee)) num.push(cc.lo + j + 1); });
         nums = num.length > 1 ? `${Math.min(...num)}·${Math.max(...num)}` : num[0] ?? '';
@@ -2572,7 +2596,7 @@ function openFreeze(o, mode = 'range', opt = {}) {
         const mm = !frz(d - 1) && cm.sh.includes('утро'), ee = !frz(d) && ce.sh.includes('вечер');
         fz = !mm && !ee && ((frz(d - 1) && wantAt(d - 1, 'утро')) || (frz(d) && wantAt(d, 'вечер')));
         sk = !mm && !ee && !fz && ((skipSet.has(d - 1) && wantAt(d - 1, 'утро')) || (skipSet.has(d) && wantAt(d, 'вечер')));
-        wo = o.dayMode !== 'custom' && !dayAllowed(o, o.time === 'утро' ? d - 1 : d);
+        wo = o.dayMode !== 'custom' && !dayAllowed(o, o.time === 'утро' ? d - 1 : d) && !mm && !ee; // исключение в выходной — клетка цветная, не штрихованная
         const num = [];
         if (mm && cm.inSet) cm.sh.forEach((x, k) => { if (x === 'утро') num.push(cm.lo + k + 1); });
         if (ee && ce.inSet) ce.sh.forEach((x, k) => { if (x === 'вечер') num.push(ce.lo + k + 1); });
@@ -2635,7 +2659,8 @@ function openFreeze(o, mode = 'range', opt = {}) {
           <button class="${st.mode === 'shifts' ? 'on' : ''}" data-cm="mode" data-v="shifts">Настроить смены доставки</button>
         </div>`}
         <div class="row">
-          ${st.mode === 'shifts' ? '<button class="btn btn-sm" data-cm="help" title="Когда готовят и когда везут — наглядно">❓ Подсказка</button>' : ''}
+          ${st.mode === 'shifts' ? `<button class="btn btn-sm" data-cm="warnToggle" title="«2 пакета» и «Как-то нелогично» (пакет на выходной клиента). Выключите, если понимаете логику и красите много дней разом">${noWarn() ? '🔕 Не предупреждать' : '🔔 Предупреждать'}</button>
+          <button class="btn btn-sm" data-cm="help" title="Когда готовят и когда везут — наглядно">❓ Подсказка</button>` : ''}
           <button class="btn btn-icon" data-cm="month" data-v="-1">‹</button>
           <button class="btn btn-sm" data-cm="month" data-v="0">Сегодня</button>
           <button class="btn btn-icon" data-cm="month" data-v="1">›</button>
@@ -2733,6 +2758,7 @@ function openFreeze(o, mode = 'range', opt = {}) {
         const cm = b.dataset.cm;
         if (onlyShifts && ['mode', 'delRange', 'delSkip', 'unfreeze', 'clearFuture'].includes(cm)) return;
         if (cm === 'mode') { st.mode = b.dataset.v; st.anchor = null; st.hover = null; }
+        else if (cm === 'warnToggle') { lsSet('eh.shNoWarn', noWarn() ? '' : '1'); toast(noWarn() ? 'Предупреждения выключены: 2 пакета и выходные ставятся без вопросов' : 'Предупреждения включены', 'ok'); }
         else if (cm === 'view') { st.view = b.dataset.v; lsSet('eh.shView', st.view); st.anchor = null; st.hover = null; }
         else if (cm === 'help') { openShiftHelp({ ...o, freezes: normFreezes(st.freezes), skips: st.skips, dayTimes: Object.keys(st.dayTimes).length ? st.dayTimes : undefined }); return; }
         else if (cm === 'paint') st.paint = b.dataset.v;
