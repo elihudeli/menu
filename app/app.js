@@ -1817,7 +1817,7 @@ function openOrderForm({ newClient = false, clientId = null, order = null, prefi
         <div class="weekdays" id="wdBox" style="margin-top:8px">
         ${WD.map((d, i) => `<button type="button" class="wdb btn-icon ${v.weekdays[i] ? 'on' : ''}" data-i="${i}">${d}</button>`).join('')}
         <span style="width:10px"></span>
-        ${WD_PRESETS.map(([l], i) => `<button type="button" class="btn btn-sm" data-m="preset" data-i="${i}">${l}</button>`).join('')}
+        ${WD_PRESETS.map(([l], i) => `<button type="button" class="btn btn-sm" data-m="preset" data-i="${i}" title="Клиент питается: ${l}. Кухня готовит накануне — например, ПН–ПТ: готовим ВС–ЧТ, в пятницу на субботу не готовим">${l}</button>`).join('')}
       </div><div id="wdCook" class="muted small" style="margin-top:6px"></div><div id="dmBox" style="margin-top:8px"></div>
         <div class="row" style="margin-top:8px;gap:8px"><button type="button" class="btn btn-sm" data-m="shifts" title="Отдельные дни: утро, вечер, утро + вечер">Смены доставки…</button><span id="shiftsInfo" class="muted small"></span></div></div>
       <label class="field"><span>Праздники</span><select class="input" name="holidays">
@@ -1947,7 +1947,7 @@ function openOrderForm({ newClient = false, clientId = null, order = null, prefi
         $$('#wdView button', root).forEach(b => b.classList.toggle('on', b.dataset.v === wdView));
         $('#wdLbl', root).textContent = wdView === 'cook' ? 'Дни готовки — когда кухня готовит' : 'Дни доставки — когда клиенту привозят';
         $('#wdCook', root).innerHTML = x.dayMode !== 'week' ? '' : del.every(Boolean) ? `Привозим каждый день ${x.time === 'утро' ? 'утром' : 'вечером'}; кухня готовит каждый день.`
-          : `Привозим ${x.time === 'утро' ? 'утром' : 'вечером'}: <b>${WD.filter((_, i) => del[i]).join(' ')}</b> → кухня готовит: <b>${WD.filter((_, i) => x.weekdays[i]).join(' ')}</b>${x.time === 'утро' ? ' (утренний пакет — накануне)' : ' (в день доставки)'}`;
+          : `Привозим ${x.time === 'утро' ? 'утром' : 'вечером'}: <b>${WD.filter((_, i) => del[i]).join(' ')}</b> → кухня готовит: <b>${WD.filter((_, i) => x.weekdays[i]).join(' ')}</b>${x.time === 'утро' ? ' (утренний пакет — накануне)' : ' (в день доставки)'} · питание: <b>${WD.filter((_, i) => delWd(x.weekdays, 'утро')[i]).join(' ')}</b>`;
         const nSh = Object.keys(dayTimes).filter(d => dn(d) >= TODAY).length;
         $('#shiftsInfo', root).textContent = nSh ? `своя смена в ${nSh} дн. — ${shiftRulesText({ dayTimes })}` : 'все дни — как выбрано выше';
         if (!x.start || !Number.isFinite(dn(x.start)) || x.days <= 0 || (x.dayMode === 'week' && !x.weekdays.some(Boolean))) {
@@ -2054,7 +2054,9 @@ function openOrderForm({ newClient = false, clientId = null, order = null, prefi
         }
         if (b.classList.contains('wdb')) { b.classList.toggle('on'); preview(); }
         else if (b.dataset.m === 'preset') {
-          const w = WD_PRESETS[+b.dataset.i][1];
+          // «ПН–ПТ», «Без СБ»… — дни ПИТАНИЯ клиента: пакет на день готовят накануне и при утренней, и при вечерней доставке
+          // (как в базах: ПН–ПТ = готовка ВС–ЧТ); на кнопках — дни готовки или дни, когда везут
+          const cook = cookWd(WD_PRESETS[+b.dataset.i][1], 'утро'), w = wdView === 'cook' ? cook : delWd(cook, timeNow());
           $$('.wdb', root).forEach((x, i) => x.classList.toggle('on', !!w[i]));
           preview();
         } else if (b.dataset.m === 'days') { root.querySelector('[name="days"]').value = b.dataset.n; preview(); }
