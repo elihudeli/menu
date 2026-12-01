@@ -3916,6 +3916,7 @@ function viewPacking() {
         <div class="muted small">Порядок: калорийность по возрастанию, затем Sirtfood и другие программы, индивидуалы — отдельно в конце.
           Номера сквозные — напишите номер на пакете; карточки меню печатаются в этом же порядке.</div></div>
       <div class="row"><button class="btn" data-act="printPacking" title="Та же таблица, что и в Excel">Печать</button>
+        <button class="btn" data-act="printChecklist" title="Чек-листы комплектации пакетов: конвейер и индивидуальное меню — по приёмам пищи каждого клиента">Чек-листы</button>
         <select class="input" data-bind="plang" title="Язык печати и Excel: надписи переводит словарь программы, аллергены — ИИ" style="width:auto;padding:4px 8px">${Object.entries(LANGS).map(([k, l]) => `<option value="${k}" ${(lsGet('eh_plang') || 'ru') === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <button class="btn btn-green" data-act="exportPacking">Excel: фасовка</button>
         <button class="btn" data-act="aiAllergens" ${S.alBusy ? 'disabled' : ''} title="ИИ покажет, как переписать аллергены понятно, без изменения смысла; применится только то, что отметите">${S.alBusy ? 'ИИ оформляет…' : 'Оформить аллергены (ИИ)'}</button></div>
@@ -7469,6 +7470,70 @@ function packingPrintHtml(D, cols = PK_COLS()) {
   return `<div class="x-sheet"><div class="x-title">${esc(sh.title)}</div>${summary}
     ${secs.map(s => `<section class="x-sec ${s.br ? 'x-break' : ''}">${s.title ? `<div class="x-st">${esc(s.title)}</div>` : ''}${table(s.rows.join(''))}</section>`).join('')}</div>`;
 }
+// чек-листы комплектации (как Excel-шаблоны офиса): конвейер — по калорийности, индивидуальное — по программам и этапам.
+// Столбцы — приёмы пищи из меню клиента (clientMeals): убранный приём — «—», «Перекус» / «Доп. завтрак» индива — своим столбцом.
+const CHECK_CSS = `@page { size: A4 portrait; margin: 8mm; }
+  .ck-sheet { font-family: Calibri, "Segoe UI", Arial, sans-serif; font-size: 11px; color: #111; }
+  .ck-sheet, .ck-sheet * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .ck-title { font-size: 14px; font-weight: 700; margin: 0 0 6px; }
+  .ck-t { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .ck-t td { border: 1px solid #9a9a9a; padding: 2px 5px; height: 5.2mm; vertical-align: middle; }
+  .ck-t tr { break-inside: avoid; page-break-inside: avoid; }
+  .ck-t .ck-h td { background: #eaf4e3; font-weight: 700; text-align: center; font-size: 9px; text-transform: uppercase; line-height: 1.1; }
+  .ck-t .ck-h td.ck-g { text-align: left; color: #2e6b1f; font-size: 12px; text-transform: none; }
+  .ck-t .ck-g { font-weight: 700; color: #2e6b1f; }
+  .ck-t .ck-no { color: #555; text-align: center; font-size: 10px; }
+  .ck-t .ck-x { background: #d9d9d9; color: #666; text-align: center; }
+  .ck-t .ck-n small { color: #c62828; font-weight: 700; }
+  .ck-break { break-before: page; page-break-before: always; }
+  @media screen { .ck-break { margin-top: 10mm; padding-top: 6mm; border-top: 2px dashed #bbb; }
+    .ck-sheet { background: #fff; width: 194mm; margin: 0 auto 10px; padding: 6mm; box-shadow: 0 2px 10px rgba(0,0,0,.18); } }`;
+// part: 'conv' — стандарт (конвейер), 'ind' — индивидуальное меню и отдельная кухня. Корпоративное — не входит.
+function checklistData(D, part) {
+  const groups = packingGroups(D).filter(([k]) => !isCorp(k) && (kitchenRank(k) >= 0) === (part === 'ind'));
+  return groups.map(([k, list]) => {
+    const rows = list.map(r => {
+      const f = formatOfRow(r);
+      return { r, meals: clientMeals(f, r.cl).map(m => m.name) };
+    });
+    // столбцы группы: приёмы всех её клиентов в порядке меню (без повторов, без учёта регистра)
+    const cols = [];
+    for (const x of rows) {
+      let at = -1; // новый приём — сразу после предыдущего приёма этого клиента («Доп. завтрак» за «Завтраком»)
+      for (const n of x.meals) {
+        const i = cols.findIndex(c => c.toLowerCase() === n.toLowerCase());
+        if (i >= 0) at = i; else cols.splice(++at, 0, n);
+      }
+    }
+    return { label: k === INDIV ? k : progLabel(k), cols, rows };
+  });
+}
+function checklistHtml(D, part) {
+  const gs = checklistData(D, part);
+  if (!gs.length) return '';
+  const w = Math.max(...gs.map(g => g.cols.length));
+  let prev = '';
+  const body = gs.map(g => {
+    const key = g.cols.join('|').toLowerCase(), pad = '<td></td>'.repeat(w - g.cols.length);
+    // шапку с приёмами повторяем, только если они другие, чем у группы выше (как в шаблоне: 900 → 1000 → 1200 под одной шапкой)
+    const head = key !== prev ? `<tr class="ck-h"><td class="ck-g" colspan="2">${esc(g.label)}</td>${g.cols.map(c => `<td title="${esc(c)}">${esc(c.replace(/^комплимент$/i, 'Компл.'))}</td>`).join('')}${pad}</tr>`
+      : `<tr><td class="ck-g" colspan="2">${esc(g.label)}</td>${'<td></td>'.repeat(w)}</tr>`;
+    prev = key;
+    return head + g.rows.map(({ r, meals }) => {
+      const has = new Set(meals.map(n => n.toLowerCase()));
+      const stage = r.vstage && !isProgramName(r.vstage.label) && !g.label.includes(r.vstage.label) ? ' · ' + r.vstage.label : '';
+      return `<tr><td class="ck-no">${r.pno}</td><td class="ck-n">${esc(r.cl.name)}${stage ? esc(stage) : ''}${r.pk > 1 ? ` <small>${r.second ? '2-й' : '1-й'} пакет</small>` : ''}</td>${g.cols.map(c => (has.has(c.toLowerCase()) ? '<td></td>' : '<td class="ck-x">—</td>')).join('')}${pad}</tr>`;
+    }).join('');
+  }).join('');
+  const n = gs.reduce((a, g) => a + g.rows.length, 0);
+  return `<div class="ck-title">ЧЕК-ЛИСТ КОМПЛЕКТАЦИИ ПАКЕТОВ (${part === 'ind' ? 'индивидуальное меню' : 'конвейер'}) — на ${esc(fmtLong(D))} · ${n} пак.</div>
+    <table class="ck-t"><colgroup><col style="width:6%"><col style="width:${w > 5 ? 28 : 34}%">${'<col>'.repeat(w)}</colgroup><tbody>${body}</tbody></table>`;
+}
+function checklistPrintHtml(D, which) {
+  const parts = (which === 'both' ? ['conv', 'ind'] : [which]).map(p => checklistHtml(D, p)).filter(Boolean);
+  return parts.length ? parts.map((h, i) => `<div class="ck-sheet ${i ? 'ck-break' : ''}">${h}</div>`).join('')
+    : '<div class="ck-sheet"><div class="ck-title">На эту дату пакетов нет</div></div>';
+}
 // столбцы «Доставка» и «День питания» — по желанию (галочки в окне печати; Excel — как в последней печати)
 const PK_COLS = () => { const v = lsGet('eh_pkcols') || ''; return { del: v.includes('del'), day: v.includes('day') }; };
 // сводка как в программе: программа — пакетов — с аллергеном, и ИТОГО
@@ -8087,6 +8152,18 @@ const ACT = {
         const del = !!root.querySelector('[name="pkDel"]')?.checked, day = !!root.querySelector('[name="pkDay"]')?.checked;
         lsSet('eh_pkcols', [del && 'del', day && 'day'].filter(Boolean).join(','));
         return packingPrintHtml(S.pd, { del, day });
+      } });
+  },
+  printChecklist: () => {
+    const which = lsGet('eh_ckpart') || 'both';
+    printDialog({ title: `чек-листы комплектации на ${fmtLong(S.pd)}`, css: CHECK_CSS,
+      info: `<div class="row mt" style="gap:14px"><span class="muted small">Какие:</span>
+        ${[['both', 'Оба'], ['conv', 'Конвейер'], ['ind', 'Индивидуальное']].map(([v, l]) => `<label class="row small" style="gap:6px"><input type="radio" name="ckPart" value="${v}" ${which === v ? 'checked' : ''}> ${l}</label>`).join('')}
+        <span class="muted small">Серым «—» — приёма пищи у клиента нет (убран в его меню)</span></div>`,
+      html: root => {
+        const v = root.querySelector('[name="ckPart"]:checked')?.value || 'both';
+        lsSet('eh_ckpart', v);
+        return checklistPrintHtml(S.pd, v);
       } });
   },
   copyCourier: async d => {
