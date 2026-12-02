@@ -4922,7 +4922,8 @@ const MENU_A5_CSS = `@page { size: A5 portrait; margin: 0; }
   .psheet .mc-meal, .pdf-a5 .mc-meal { margin-top: 18px; } .psheet .mc-mh, .pdf-a5 .mc-mh { font-size: 21px; }
   .psheet .mc-d, .pdf-a5 .mc-d { font-size: 19.5px; } .psheet .mc-k, .pdf-a5 .mc-k { font-size: 16.5px; }
   .psheet .mc-foot, .pdf-a5 .mc-foot { font-size: 21px; }`;
-function printIntoFrame(html, css, inWindow = false, paper = '') {
+// title — имя задания печати: при «Сохранить как PDF» так называется файл
+function printIntoFrame(html, css, inWindow = false, paper = '', title = 'Ели-Худели') {
   const old = $('#printFrame');
   if (old) old.remove();
   const fr = document.createElement('iframe');
@@ -4931,7 +4932,7 @@ function printIntoFrame(html, css, inWindow = false, paper = '') {
   document.body.appendChild(fr);
   const d = fr.contentDocument;
   d.open();
-  d.write(`<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Ели-Худели</title>
+  d.write(`<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>${esc(title)}</title>
     <link rel="stylesheet" href="styles.css"><style>${css}</style></head><body class="printdoc">${html}</body></html>`);
   d.close();
   let done = false;
@@ -4940,7 +4941,7 @@ function printIntoFrame(html, css, inWindow = false, paper = '') {
     done = true;
     try { fitMenuCards(fr.contentDocument); } catch { /* не карточки */ }
     // телефон: готовую страницу — в окно печати Android (там выбирают принтер или «Сохранить как PDF»)
-    if (window.EHAndroid && EHAndroid.print) { EHAndroid.print('ЕлиХудели', '<!doctype html>' + fr.contentDocument.documentElement.outerHTML); return; }
+    if (window.EHAndroid && EHAndroid.print) { EHAndroid.print(title, '<!doctype html>' + fr.contentDocument.documentElement.outerHTML); return; }
     // быстрая печать не даёт выбрать стороны и размер бумаги: готовую страницу — в отдельное окно с обычным окном печати
     if (inWindow) {
       api('POST', '/api/print-window', JSON.stringify({ paper, html: '<!doctype html>' + fr.contentDocument.documentElement.outerHTML }))
@@ -4960,7 +4961,8 @@ const PREVIEW_CSS = `@media screen { html, body { background: #e9eae6 !important
 const PRINT_BASE_CSS = `@page { size: A4 portrait; margin: 8mm; }
   html, body { background: #fff !important; margin: 0; font-family: "Segoe UI", Arial, sans-serif; }
   .no-print, .sidebar { display: none !important; }`;
-// pdf — имя файла: в окне рядом с «Печатать» кнопка «PDF» (на компьютере; на телефоне PDF сохраняется из окна печати)
+// pdf — имя файла: в окне рядом с «Печатать» кнопка «PDF». Компьютер делает файл сам (Edge) и открывает папку;
+// телефон и iPhone — окно печати системы, где «Сохранить как PDF» (файл с этим именем), дальше «Поделиться»
 async function printDialog({ title, info, html, css, sheets, scale, paper, onPreview, pdf }) {
   const pr = await printerInfo();
   const sides = pr.quick && !window.EHAndroid; // в окне печати браузера и телефона стороны выбираются там
@@ -4976,7 +4978,7 @@ async function printDialog({ title, info, html, css, sheets, scale, paper, onPre
       <div class="pr-prev"><iframe id="prFrame" title="Предпросмотр"></iframe></div>
       <div class="muted small mt">Выше — так будет напечатано. ${pr.quick ? 'После «Печатать» листы сразу уйдут на этот принтер. Другой принтер — сделайте его основным в Windows (или выключите быструю печать в «Админ»). С галочкой «Только с одной стороны» откроется окно печати: выключите там двустороннюю печать и нажмите «Печать».'
     : 'После «Печатать» откроется окно печати — там можно выбрать принтер.'}</div>`,
-    foot: `<button class="btn" data-act="closeModal">Отмена</button>${pdf && !window.EHAndroid ? '<button class="btn" data-m="pdf" title="Сохранить PDF — откроется папка с файлом, его можно отправить в Telegram или по почте">PDF</button>' : ''}<button class="btn btn-green" data-m="go">Печатать</button>`,
+    foot: `<button class="btn" data-act="closeModal">Отмена</button>${pdf ? '<button class="btn" data-m="pdf" title="Сохранить PDF — откроется папка с файлом, его можно отправить в Telegram или по почте">PDF</button>' : ''}<button class="btn btn-green" data-m="go">Печатать</button>`,
     onMount(root) {
       root.querySelector('.modal').classList.add('wide');
       const cssOf = () => (typeof css === 'function' ? css(root) : css) || '';
@@ -5010,9 +5012,19 @@ async function printDialog({ title, info, html, css, sheets, scale, paper, onPre
       root.addEventListener('input', e => { if (e.target.type === 'number' || e.target.type === 'range') prev(); });
       $('[data-m="pdf"]', root)?.addEventListener('click', async e => {
         const plg = root.querySelector('[name="plang"]').value;
+        const h0 = () => (typeof html === 'function' ? html(root) : html);
+        if (window.EHAndroid) { // телефон, iPhone, сайт-версия: PDF делает окно печати системы
+          const h = translateHtml(await trFreeHtml(h0(), plg), plg);
+          closeModal();
+          printIntoFrame(h, PRINT_BASE_CSS + cssOf(), false, '', pdf);
+          toast(EHAndroid.print ? 'В окне печати вверху выберите принтер «Сохранить как PDF» → файл в «Загрузках», его можно отправить'
+            : EHAndroid.desktop ? 'В окне печати выберите «Сохранить как PDF» — файл можно отправить'
+            : 'В окне печати нажмите «Поделиться» (квадрат со стрелкой) → отправьте в Telegram или «Сохранить в Файлы»', 'ok', 9000);
+          return;
+        }
         e.target.disabled = true; e.target.textContent = 'Готовлю PDF…';
         try {
-          const h = translateHtml(await trFreeHtml(typeof html === 'function' ? html(root) : html, plg), plg);
+          const h = translateHtml(await trFreeHtml(h0(), plg), plg);
           const r = await api('POST', '/api/pdf', JSON.stringify({ folder: 'PDF для отправки', files: [{ name: pdf, html: h }], css: PRINT_BASE_CSS + cssOf() }));
           toast(`PDF готов: «${r.paths[0].split(/[\\/]/).pop()}» — открыта папка, файл можно отправить`, 'ok', 7000);
         } catch (err) { toast('Не удалось сделать PDF: ' + err.message, 'bad', 8000); }
