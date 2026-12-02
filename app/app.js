@@ -4705,9 +4705,9 @@ function viewMenu() {
     }).join('')}</div></div>`;
   }).join('') || '<div class="muted">На эту дату клиентов с этим меню нет</div>'}</div>` : '';
   const sample = vRows[0];
-  const pvProg = f.kbju ? (sample && isNumProg(sample.prog) ? sample.prog : String(KBJU_BASE)) : '';
+  const pvProg = f.kbju ? (S.poP || (sample && isNumProg(sample.prog) ? sample.prog : String(KBJU_BASE))) : '', pv = f.kbju ? stdOf(f, md, pvProg) : null;
   const preview = f.personal && sample ? menuCards(f, D, variant)[0] : menuCardHtml(f, D, {
-    variant: f.byStage ? variant : '', dishes: md.d, kbju: f.kbju ? md.k : null, kp: f.kbju ? kpOf(md, pvProg) : null,
+    variant: f.byStage ? variant : '', dishes: pv ? pv.dishes : md.d, kbju: f.kbju ? md.k : null, kp: pv ? pv.kp : null,
     program: pvProg,
     name: f.personal ? (sample ? sample.cl.name : 'Имя клиента') : '',
   });
@@ -4718,6 +4718,7 @@ function viewMenu() {
       <div class="card"><h2>${esc(f.name)}${variant ? ' — ' + esc(variant) : ''}</h2>
         <div class="muted small" style="margin-bottom:12px">Получают на ${fmtS(D)}: <b>${vRows.length}</b>${progs.length ? ' · ' + progs.map(p => `${esc(progLabel(p))}: ${vRows.filter(r => r.prog === p).length}`).join(', ') : ''}</div>
         ${mealInputs}
+        ${f.kbju ? poBox(f, md, variant) : ''}
         <div class="row mt" style="gap:8px;flex-wrap:wrap">
           <select class="input" data-bind="gMode" data-id="${esc(f.id)}" style="width:auto;padding:4px 8px" title="Как ИИ берёт вес порций">
             ${G_MODES.map(([k, l]) => `<option value="${k}" ${gModeOf(f) === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -4748,7 +4749,7 @@ function viewMenu() {
       : `Печатается <b>по одной карточке${f.kbju ? ' на каждую калорийность (900, 1000, 1200…)' : ''}</b> — как образец, чтобы размножить или повесить на кухне.`}</div>
         ${f.kbju ? `<button class="btn btn-green" data-act="menuPdf">Скачать все меню стандарта (PDF, ${menuCards(f, D, variant).length} шт.)</button>`
     : `<button class="btn btn-green" data-act="menuPrint">Печать: ${menuCards(f, D, variant).length} карт.</button>`}
-        <button class="btn" data-act="menuPrintAll">Все карточки с именами на ${fmtS(D)}</button>
+        <button class="btn" data-act="menuPrintAll" title="Индивидуальное меню, Fasting, ГВ, Детокс, Sirtfood… — все карточки с именами одной печатью, по номерам пакетов">Вся отдельная кухня на ${fmtS(D)} (${db.menu.formats.filter(kitchenFormat).reduce((a, x) => a + menuRowsFor(D, x.id).length, 0)})</button>
         <div class="row mt" style="gap:8px;flex-wrap:wrap">
           <label class="small">Печать <select class="input" data-bind="mink" style="padding:3px 8px">${MENU_INKS.map(([k, l]) => `<option value="${k}" ${menuInk() === k ? 'selected' : ''}>${esc(l.split(' — ')[0])}</option>`).join('')}</select></label>
           <label class="small">Оформление <select class="input" data-bind="mtheme" style="padding:3px 8px">${MENU_THEMES.map(([k, l]) => `<option value="${k}" ${menuTheme() === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
@@ -4760,6 +4761,16 @@ function viewMenu() {
   <div id="printArea" class="print-only"></div>${menuAiWidget()}`;
 }
 
+// одной кнопкой — все карточки отдельной кухни (индивы, Fasting, ГВ, Детокс, Sirtfood…) в порядке номеров пакетов фасовки
+const kitchenFormat = f => !f.kbju && f.personal && f.programs.some(p => kitchenRank(p) >= 0);
+function kitchenMenuCards(D) {
+  const all = [];
+  for (const f of db.menu.formats.filter(kitchenFormat)) {
+    const rows = menuRowsFor(D, f.id), cards = menuCards(f, D);
+    cards.forEach((c, i) => all.push([rows[i]?.pno ?? 1e9, c]));
+  }
+  return all.sort((a, b) => a[0] - b[0]).map(x => x[1]);
+}
 function menuCards(f, D, onlyVariant) {
   const rows = menuRowsFor(D, f.id).filter(r => onlyVariant === undefined || !f.byStage || r.variant === onlyVariant);
   const cards = [];
@@ -4788,7 +4799,8 @@ function menuCards(f, D, onlyVariant) {
     if (seen.has(key)) continue;
     seen.add(key);
     const md = menuVariant(D, f.id, r.variant, false);
-    cards.push(menuCardHtml(f, D, { variant: f.byStage ? r.variant : '', dishes: md.d, kbju: f.kbju ? md.k : null, kp: f.kbju ? kpOf(md, r.prog) : null, abs: f.kbju ? null : md.k, program: f.kbju ? r.prog : '' }));
+    const sd = f.kbju ? stdOf(f, md, r.prog) : null;
+    cards.push(menuCardHtml(f, D, { variant: f.byStage ? r.variant : '', dishes: sd ? sd.dishes : md.d, kbju: f.kbju ? md.k : null, kp: sd ? sd.kp : null, abs: f.kbju ? null : md.k, program: f.kbju ? r.prog : '' }));
   }
   return cards;
 }
@@ -5025,7 +5037,7 @@ async function printDialog({ title, info, html, css, sheets, scale, paper, onPre
         e.target.disabled = true; e.target.textContent = 'Готовлю PDF…';
         try {
           const h = translateHtml(await trFreeHtml(h0(), plg), plg);
-          const r = await api('POST', '/api/pdf', JSON.stringify({ folder: 'PDF для отправки', files: [{ name: pdf, html: h }], css: PRINT_BASE_CSS + cssOf() }));
+          const r = await api('POST', '/api/pdf', JSON.stringify({ folder: 'PDF для отправки', files: [{ name: pdf, html: h + `<script>${FIT_MENU_JS}; fitMenuCards(document);</script>` }], css: PRINT_BASE_CSS + cssOf() }));
           toast(`PDF готов: «${r.paths[0].split(/[\\/]/).pop()}» — открыта папка, файл можно отправить`, 'ok', 7000);
         } catch (err) { toast('Не удалось сделать PDF: ' + err.message, 'bad', 8000); }
         e.target.disabled = false; e.target.textContent = 'PDF';
@@ -5044,7 +5056,7 @@ async function printDialog({ title, info, html, css, sheets, scale, paper, onPre
   });
 }
 // карточки меню: 1, 2 или 4 на листе A4
-function printMenuCards(cards) {
+function printMenuCards(cards, pdf = '') {
   if (!cards.length) { toast('Нечего печатать — на эту дату нет клиентов с этим меню', 'bad'); return; }
   const per = () => S.perSheet || 'a5';
   const build = root => {
@@ -5065,6 +5077,7 @@ function printMenuCards(cards) {
     title: `карточки меню — ${cards.length} шт.`
       + (openConflicts(S.md).length ? `<div class="allergen" style="margin-top:4px">Не разобраны несоответствия аллергиям: ${openConflicts(S.md).length}</div>` : ''),
     sheets: Math.ceil(cards.length / (per() === 'a5' ? 1 : +per())),
+    pdf: pdf || `Меню на ${fmt(S.md)} (${cards.length} шт)`,
     info: `<div class="form mt">
       <label class="field"><span>Бумага</span><select class="input" name="perSheet">
         ${[['a5', 'A5 — лист A5 / картон (обычно)'], ['1', 'A4 — 1 карточка на листе'], ['2', 'A4 — 2 карточки (разрезать пополам)'], ['4', 'A4 — 4 карточки']].map(([v, l]) => `<option value="${v}" ${String(per()) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -5174,13 +5187,13 @@ function menuQrText(D, prog) {
   const f = db.menu.formats.find(x => x.kbju);
   if (!f) return '';
   const md = menuVariant(D, f.id, '', false), p = +prog;
-  const lines = [`ЕлиХудели · ${p} ккал · ${fmt(D)}`];
+  const lines = [`ЕлиХудели · ${p} ккал · ${fmt(D)}`], sd = stdOf(f, md, String(p));
   let total = 0, any = false;
   for (const m of f.meals) {
-    const d = String(md.d[m.id] || '').trim();
+    const d = String(sd.dishes[m.id] || '').trim();
     if (!d) continue;
     any = true;
-    const k = (kpOf(md, String(p)) || {})[m.id] || (md.k[m.id] || []).map(x => (+x || 0) * p / KBJU_BASE);
+    const k = sd.kp[m.id] || [];
     total += k[0] || 0;
     lines.push('', m.name + (m.time ? ' ' + m.time : ''), ...d.split('\n').map(x => x.trim()).filter(Boolean));
     // КБЖУ в QR — целыми числами: код получается заметно проще, его читает любая камера
@@ -5218,7 +5231,7 @@ function menuDayTexts(D) {
   const f = db.menu.formats.find(x => x.kbju);
   const md = f ? menuVariant(D, f.id, '', false) : {};
   const out = {};
-  for (const p of uniq([...db.lists.programs.filter(isNumProg), ...Object.keys(md.kp || {})]).sort(progCmp)) {
+  for (const p of uniq([...db.lists.programs.filter(isNumProg), ...Object.keys(md.kp || {}), ...Object.keys(md.po || {})]).sort(progCmp)) {
     const t = menuQrText(D, p);
     if (t) out[p] = t;
   }
@@ -5628,6 +5641,24 @@ function menuFormatsEditor() {
     </div></div>`;
 }
 /* ---------------------------------------------------------------- ИИ: досчитать КБЖУ по названиям блюд */
+// «Своё для калоража»: выборочно другое блюдо или КБЖУ у одной калорийности основного меню (остальное — как общее)
+function poBox(f, md, variant) {
+  const po = md.po || {}, progs = uniq([...progNums(), ...Object.keys(po)]).sort(progCmp), sel = progs.includes(S.poP) ? S.poP : '';
+  const has = p => Object.values(po[p] || {}).some(x => Object.keys(x || {}).length);
+  const chips = progs.map(p => `<button class="pc-chip ${p === sel ? 'on' : ''}" data-act="poPick" data-p="${esc(p)}">${esc(p)}${has(p) ? ' ✎' : ''}</button>`).join('');
+  let body = '';
+  if (sel) {
+    const own = po[sel] || {}, base = stdOf(f, { ...md, po: {} }, sel);
+    const at = `data-bind="mpo" data-f="${esc(f.id)}" data-v="${esc(variant)}" data-p="${esc(sel)}"`;
+    body = f.meals.map(m => `<div class="mi"><div class="mi-h">${esc(m.name)} <span class="muted small">· ${esc(sel)} ккал</span></div>
+      <textarea class="input" rows="1" ${at} data-m="${esc(m.id)}" data-k="d" placeholder="${esc('Как в общем: ' + String(md.d[m.id] || '—').replace(/\n/g, ', '))}">${esc((own.d || {})[m.id] || '')}</textarea>
+      <div class="mi-k">${['Ккал', 'Б', 'Ж', 'У'].map((l, i) => `<label>${l}<input class="input" type="number" step="0.1" ${at} data-m="${esc(m.id)}" data-k="k" data-i="${i}"
+        value="${esc(((own.k || {})[m.id] || [])[i] ?? '')}" placeholder="${esc(base.kp[m.id] ? num1(base.kp[m.id][i]) : '')}"></label>`).join('')}</div></div>`).join('')
+      + `<div class="muted small">Пустое поле — как в общем меню (серым). Заполненное остаётся только у ${esc(sel)} ккал и не меняется от ИИ.</div>`;
+  }
+  return `<details class="mt" ${sel ? 'open' : ''}><summary class="small"><b>Своё для калоража</b> <span class="muted">— другое блюдо или КБЖУ только у одной калорийности</span></summary>
+    <div class="pc-pos" style="margin:6px 0">${chips}</div>${body}</details>`;
+}
 function aiStatusLine(md) {
   if (!S.ai || !S.ai.hasKey) return `<div class="ai-line mt">ИИ не подключён — <a data-act="nav" data-view="admin" data-tab="ai">укажите ключ в «Админ» → «ИИ»</a>, и КБЖУ будет считаться сам.</div>`;
   const auto = db.settings.ai.autoKbju;
@@ -5643,6 +5674,19 @@ const showRec = () => lsGet('eh_mrec') === '1';
 const recOpen = oid => showRec() || !!(S.recO || {})[oid] || false; // граммовка у клиента: общая кнопка или своя
 const mealRec = (st, mid) => String((st.r || {})[mid] || '').trim();
 const kpOf = (md, p) => (md.kp || {})[p] || null;
+// основное меню для одного калоража: общее + своё для этой калорийности (md.po[p] = {d, k} — ИИ его не трогает)
+function stdOf(f, md, p) {
+  const po = (md.po || {})[p] || {}, dishes = { ...md.d }, kp = {};
+  for (const m of f.meals) {
+    const own = String((po.d || {})[m.id] || '').trim();
+    if (own) dishes[m.id] = own;
+    const base = (kpOf(md, p) || {})[m.id] || (isNumProg(p) ? ((md.k || {})[m.id] || []).map(x => (+x || 0) * p / KBJU_BASE) : []);
+    const o = (po.k || {})[m.id] || [];
+    const v = [0, 1, 2, 3].map(i => o[i] !== '' && o[i] != null ? +o[i] || 0 : +base[i] || 0);
+    if (v.some(Boolean)) kp[m.id] = v;
+  }
+  return { dishes, kp };
+}
 // шаблон граммовок: db.menu.gt[программа] — свободный текст (приёмы, блюда, ингредиенты, допы); исключение дня — md.gx[программа] / cd.gx
 const gtText = p => String((db.menu.gt || {})[p] || '').trim();
 const gtKey = f => 'fmt:' + f.id; // шаблон всего формата (корпоративное, детокс…) — не по программе
@@ -6297,9 +6341,9 @@ function refreshMenuPreview() {
   const variant = currentVariant(f);
   const md = menuVariant(D, f.id, variant, false);
   const sample = rows.find(r => !f.byStage || r.variant === variant);
-  const pvProg = f.kbju ? (sample && isNumProg(sample.prog) ? sample.prog : String(KBJU_BASE)) : '';
+  const pvProg = f.kbju ? (S.poP || (sample && isNumProg(sample.prog) ? sample.prog : String(KBJU_BASE))) : '', pv = f.kbju ? stdOf(f, md, pvProg) : null;
   el.innerHTML = f.personal && sample ? menuCards(f, D, variant)[0] : menuCardHtml(f, D, {
-    variant: f.byStage ? variant : '', dishes: md.d, kbju: f.kbju ? md.k : null, kp: f.kbju ? kpOf(md, pvProg) : null,
+    variant: f.byStage ? variant : '', dishes: pv ? pv.dishes : md.d, kbju: f.kbju ? md.k : null, kp: pv ? pv.kp : null,
     program: pvProg,
     name: f.personal ? (sample ? sample.cl.name : 'Имя клиента') : '',
   });
@@ -8195,7 +8239,7 @@ const ACT = {
   },
   printChecklist: () => {
     const which = lsGet('eh_ckpart') || 'both';
-    printDialog({ title: `чек-листы комплектации на ${fmtLong(S.pd)}`, css: CHECK_CSS,
+    printDialog({ title: `чек-листы комплектации на ${fmtLong(S.pd)}`, css: CHECK_CSS, pdf: `Чек-листы на ${fmt(S.pd)}`,
       info: `<div class="row mt" style="gap:14px"><span class="muted small">Какие:</span>
         ${[['both', 'Оба'], ['conv', 'Конвейер'], ['ind', 'Индивидуальное']].map(([v, l]) => `<label class="row small" style="gap:6px"><input type="radio" name="ckPart" value="${v}" ${which === v ? 'checked' : ''}> ${l}</label>`).join('')}
         <span class="muted small">Серым «—» — приёма пищи у клиента нет (убран в его меню)</span></div>`,
@@ -8347,6 +8391,7 @@ const ACT = {
   gtFmt: d => { S.gtF = d.v; S.gtP = ''; render(); },
   gtSel: d => { S.gtP = d.v; render(); },
   gtFill: d => { const f = menuFormat(S.gtF || S.mf); (db.menu.gt = db.menu.gt || {})[d.v] = f.meals.map(m => `${m.name} — `).join('\n'); db.menu.gtAt = localIso(); S.gtP = d.v; render(); persist(); },
+  poPick: d => { S.poP = S.poP === d.p ? '' : d.p; render(); },
   recToggle: () => { lsSet('eh_mrec', showRec() ? '0' : '1'); render(); },
   aiAllergy: () => aiAllergyCheck(S.md),
   cfOk: d => resolveConflict(d.id, false),
@@ -8585,20 +8630,21 @@ const ACT = {
     if (menuBlock(S.md, f.id, false)) confirmBox('Заменить меню', `Заменить меню «${esc(f.name)}» на ${fmt(S.md)} меню за ${fmt(S.md - 1)}?`, 'Заменить', doCopy);
     else doCopy();
   },
-  menuPrint: () => { const f = menuFormat(S.mf); printMenuCards(menuCards(f, S.md, currentVariant(f))); },
-  menuPrintAll: () => printMenuCards(db.menu.formats.filter(f => !f.kbju).flatMap(f => menuCards(f, S.md))),
+  menuPrint: () => { const f = menuFormat(S.mf), v = currentVariant(f); printMenuCards(menuCards(f, S.md, v), `Меню ${f.name}${f.byStage && v ? ' ' + v : ''} на ${fmt(S.md)}`); },
+  menuPrintAll: () => { const c = kitchenMenuCards(S.md); printMenuCards(c, `Меню отдельной кухни на ${fmt(S.md)} (${c.length} шт)`); },
   menuPdf: async () => {
     const f = menuFormat(S.mf), D = S.md;
     const rows = menuRowsFor(D, f.id);
     const progs = uniq([...rows.map(r => r.prog), ...db.lists.programs].filter(isNumProg)).sort(progCmp);
     const md = menuVariant(D, f.id, '', false);
     if (!f.meals.some(m => String(md.d[m.id] || '').trim())) { toast('Сначала впишите блюда', 'bad'); return; }
+    if (window.EHAndroid) { printMenuCards(progs.map(p => menuCardHtml(f, D, { ...stdOf(f, md, p), kbju: md.k, program: p })), `Меню стандарта на ${fmt(D)}`); return; }
     toast(`Готовлю PDF: ${progs.length} файлов…`, '', 8000);
     try {
       const r = await api('POST', '/api/pdf', JSON.stringify({
         folder: `Меню стандарта ${ddmmyyyy(D).replace(/\//g, '.')}`,
         files: progs.map(p => ({ name: `${p}кк меню дня ${ddmmyyyy(D).replace(/\//g, '.')}`,
-          html: `<div class="pdf-a5 ink-${menuInk()} th-${menuTheme()}">${menuCardHtml(f, D, { dishes: md.d, kbju: md.k, kp: kpOf(md, p), program: p })}</div><script>${FIT_MENU_JS}; fitMenuCards(document);</script>` })),
+          html: `<div class="pdf-a5 ink-${menuInk()} th-${menuTheme()}">${menuCardHtml(f, D, { ...stdOf(f, md, p), kbju: md.k, program: p })}</div><script>${FIT_MENU_JS}; fitMenuCards(document);</script>` })),
         css: MENU_A5_CSS + ' html, body { margin: 0; padding: 0; }',
       }));
       addLog(`Скачаны меню стандарта на ${fmt(D)}: ${r.paths.length} PDF`, 'menu');
@@ -9120,6 +9166,19 @@ const BIND = {
     menuBlock(S.md, el.dataset.f, true).at = localIso();
     persist();
     scheduleAi(S.md, el.dataset.f, '');
+  },
+  mpo: (v, el, t) => {
+    if (t !== 'input') return;
+    const md = menuVariant(S.md, el.dataset.f, el.dataset.v, true), { p, m, k, i } = el.dataset;
+    const po = (md.po = md.po || {}), o = (po[p] = po[p] || {}), sec = (o[k] = o[k] || {});
+    if (k === 'd') sec[m] = v; else { const a = sec[m] || (sec[m] = ['', '', '', '']); a[+i] = v === '' ? '' : +v; }
+    if (k === 'd' ? !String(v).trim() : sec[m].every(x => x === '')) delete sec[m];
+    if (!Object.keys(sec).length) delete o[k];
+    if (!Object.keys(o).length) delete po[p];
+    if (!Object.keys(po).length) delete md.po;
+    menuBlock(S.md, el.dataset.f, true).at = localIso();
+    persist();
+    refreshMenuPreview();
   },
   mkbju: (v, el, t) => {
     if (t !== 'input') return;
