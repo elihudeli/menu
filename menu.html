@@ -8,9 +8,11 @@
 <style>
   html, body { margin: 0; background: #f2f3ef; font-family: "Segoe UI", Roboto, Arial, sans-serif; color: #1d1d1b; }
   main { max-width: 520px; margin: 0 auto; padding: 14px 12px 28px; }
-  #card svg { width: 100%; height: auto; display: block; background: #fff; border-radius: 14px; box-shadow: 0 2px 14px rgba(0,0,0,.08); }
+  #card > svg { width: 100%; height: auto; display: block; background: #fff; border-radius: 14px; box-shadow: 0 2px 14px rgba(0,0,0,.08); }
   .hint { font-size: 13px; color: #6f6f6a; text-align: center; margin-top: 12px; }
   textarea { width: 100%; box-sizing: border-box; min-height: 160px; font: 14px/1.4 inherit; padding: 10px; border-radius: 10px; border: 1px solid #ccc; }
+  #card .mc-wrap { border-radius: 14px; overflow: hidden; box-shadow: 0 2px 14px rgba(0,0,0,.08); }
+  #card .menu-card { padding: 24px 22px 30px; }
   @media (prefers-color-scheme: dark) { html, body { background: #15181d; } .hint { color: #9ca3ad; } }
 </style>
 </head>
@@ -99,8 +101,9 @@ async function fromHash() {
   if (s) {
     try {
       const r = await fetch(`d/${s[1]}.json`, { cache: 'no-cache' });
-      const t = r.ok && (await r.json())[s[2]];
-      if (t) return t;
+      const j = r.ok && (await r.json()), t = j && j[s[2]];
+      // карточка с оформлением, как в печати (выкладывает программа); текст — запасной
+      if (t) return j._card && j._card.cards && j._card.cards[s[2]] ? { text: t, card: j._card, html: j._card.cards[s[2]] } : t;
     } catch { /* нет интернета */ }
     throw new Error(`Меню на ${s[1].split('-').reverse().join('.')} (${s[2]} ккал) не загрузилось — проверьте интернет и отсканируйте ещё раз.`);
   }
@@ -117,6 +120,14 @@ async function show() {
   let t;
   try { t = await fromHash(); } catch (e) { card.innerHTML = ''; hint.textContent = e.message; return; }
   if (!t) { hint.textContent = 'Отсканируйте QR-код на пакете — здесь появится меню дня.'; return; }
+  if (t.html) {
+    let st = document.getElementById('mcCss');
+    if (!st) { st = document.createElement('style'); st.id = 'mcCss'; document.head.appendChild(st); }
+    st.textContent = t.card.css;
+    card.innerHTML = `<div class="mc-wrap ${esc(t.card.cls)}">${t.html}</div>`;
+    hint.textContent = '';
+    return;
+  }
   card.innerHTML = menuSvg(parseMenu(t));
   hint.textContent = /^#z1\./.test(location.hash) ? 'Меню записано прямо в QR-коде — страница работает без интернета.' : '';
 }
