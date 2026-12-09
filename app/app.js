@@ -429,7 +429,7 @@ const openShiftHelp = o => openModal({ wide: true, title: '❓ Подсказк�
 /* ---------------------------------------------------------------- праздники
    Календари праздников (Узбекистан, Казахстан и свои) — в «Админ» → «Календари праздников».
    В заказе «Праздники: ДА» — доставляем как обычно; «НЕТ» — праздники календаря заказа как пропущенные дни:
-   доставки нет, заказ продлевается на эти дни. Переносы выходных не входят — их можно добавить в календарь. */
+   в праздник клиент не ест — накануне не готовим, заказ продлевается на эти дни. Переносы выходных не входят — их можно добавить в календарь. */
 const HOLIDAY_DEFAULT = () => [
   { id: 'uz', name: 'Узбекистан', days: [['2026-01-01', 'Новый год'], ['2026-03-08', 'Международный женский день'], ['2026-03-20', 'Рамазан хайит'], ['2026-03-21', 'Навруз'], ['2026-05-09', 'День памяти и почестей'], ['2026-05-27', 'Курбан хайит'], ['2026-09-01', 'День независимости'], ['2026-10-01', 'День учителей и наставников'], ['2026-12-08', 'День Конституции'], ['2027-01-01', 'Новый год'], ['2027-03-08', 'Международный женский день'], ['2027-03-10', 'Рамазан хайит (ориент.)'], ['2027-03-21', 'Навруз'], ['2027-05-09', 'День памяти и почестей'], ['2027-05-17', 'Курбан хайит (ориент.)'], ['2027-09-01', 'День независимости'], ['2027-10-01', 'День учителей и наставников'], ['2027-12-08', 'День Конституции']].map(([d, n]) => ({ d, n })) },
   { id: 'kz', name: 'Казахстан', days: [['2026-01-01', 'Новый год'], ['2026-01-02', 'Новый год'], ['2026-01-07', 'Рождество'], ['2026-03-08', 'Международный женский день'], ['2026-03-21', 'Наурыз'], ['2026-03-22', 'Наурыз'], ['2026-03-23', 'Наурыз'], ['2026-05-01', 'День единства народа Казахстана'], ['2026-05-07', 'День защитника Отечества'], ['2026-05-09', 'День Победы'], ['2026-05-27', 'Курбан айт'], ['2026-07-06', 'День столицы'], ['2026-08-30', 'День Конституции'], ['2026-10-25', 'День Республики'], ['2026-12-16', 'День Независимости'], ['2027-01-01', 'Новый год'], ['2027-01-02', 'Новый год'], ['2027-01-07', 'Рождество'], ['2027-03-08', 'Международный женский день'], ['2027-03-21', 'Наурыз'], ['2027-03-22', 'Наурыз'], ['2027-03-23', 'Наурыз'], ['2027-05-01', 'День единства народа Казахстана'], ['2027-05-07', 'День защитника Отечества'], ['2027-05-09', 'День Победы'], ['2027-05-17', 'Курбан айт (ориент.)'], ['2027-07-06', 'День столицы'], ['2027-08-30', 'День Конституции'], ['2027-10-25', 'День Республики'], ['2027-12-16', 'День Независимости']].map(([d, n]) => ({ d, n })) },
@@ -446,7 +446,8 @@ const closedCals = () => holidayCals().filter(c => c.all);
 const holidayCalOf = id => holidayCals().find(c => c.id === id && !c.all) || holidayCals().find(c => c.id === (db.settings.holidayCalDefault || 'uz') && !c.all) || holidayCals().find(c => !c.all);
 function holidaySkips(o) {
   const out = closedCals().flatMap(calDates);
-  if (o.holidays === 'no') { const cal = holidayCalOf(o.holidayCal); if (cal && !cal.all) out.push(...calDates(cal)); }
+  // праздник — день питания: пакет на него готовят накануне, значит не готовим за день до праздника (8.12 праздник — 7.12 не готовим)
+  if (o.holidays === 'no') { const cal = holidayCalOf(o.holidayCal); if (cal && !cal.all) out.push(...calDates(cal).map(d => d - 1)); }
   return out;
 }
 const holidayText = o => (o.holidays === 'no' ? `НЕТ — в праздники не доставляем (${holidayCalOf(o.holidayCal)?.name || '—'})` : 'ДА — доставляем и в праздники');
@@ -2047,7 +2048,7 @@ function openOrderForm({ newClient = false, clientId = null, order = null, prefi
         if (m === 'pickDays') {
           const x = read();
           openDayPicker({
-            title: 'Дни доставки', startIso: x.start, days: x.days, chosen: customDays,
+            title: 'Дни клиента', startIso: x.start, days: x.days, chosen: customDays, time: x.time,
             onSave: arr => { customDays = arr; renderDayMode(); preview(); },
           });
           return;
@@ -2251,8 +2252,11 @@ function attachSuggest(input, getList) {
 }
 
 /* ---------------------------------------------------------------- индивидуальные дни доставки */
-function openDayPicker({ title, startIso, days, chosen, onSave }) {
-  const sel = new Set(chosen || []);
+function openDayPicker({ title, startIso, days, chosen, onSave, time = 'утро' }) {
+  const sel = new Set(chosen || []); // в заказе хранятся дни готовки
+  // «По дням доставки»: утренний пакет везут на следующий день после готовки — кнопка-день доставки = готовка накануне
+  let view = lsGet('eh.shView') === 'cook' ? 'cook' : 'deliv';
+  const sh = () => (view === 'deliv' && time === 'утро' ? 1 : 0);
   const s0 = dn(startIso);
   const st = { month: monthStartDn(Number.isFinite(s0) ? Math.max(TODAY, s0) : TODAY) };
   const monthHtml = m => {
@@ -2260,12 +2264,12 @@ function openDayPicker({ title, startIso, days, chosen, onSave }) {
     const n = Math.round(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth() + 1, 1) / DAY) - m;
     let cells = '<span class="cal-e"></span>'.repeat(wdOf(m));
     for (let d = m; d < m + n; d++) {
-      const iso = isoOf(d), on = sel.has(iso), before = Number.isFinite(s0) && d < s0;
+      const iso = isoOf(d - sh()), on = sel.has(iso), before = Number.isFinite(s0) && d - sh() < s0;
       const cls = ['cal-d', 'in'];
       if (on) cls.push('dl');
       if (before) cls.push('past', 'off');
       if (d === TODAY) cls.push('today');
-      cells += `<button type="button" class="${cls.join(' ')}" ${before ? 'disabled' : `data-pd="${iso}"`} title="${fmt(d)}, ${WD_FULL[wdOf(d)]}">
+      cells += `<button type="button" class="${cls.join(' ')}" ${before ? 'disabled' : `data-pd="${iso}"`} title="${fmt(d)}, ${WD_FULL[wdOf(d)]}${sh() ? ' · готовка ' + fmt(d - 1) : ''}">
         <span>${d0.getUTCDate() + (d - m)}</span>${on ? '<i>✓</i>' : ''}</button>`;
     }
     return `<div class="cal-m"><div class="cal-title">${MONTHS_FULL[d0.getUTCMonth()]} ${d0.getUTCFullYear()}</div>
@@ -2273,7 +2277,9 @@ function openDayPicker({ title, startIso, days, chosen, onSave }) {
   };
   const draw = root => {
     const over = sel.size > days;
-    $('#dpBox', root).innerHTML = `<div class="row" style="justify-content:space-between">
+    $('#dpBox', root).innerHTML = `<div class="chips" style="margin-bottom:8px"><button type="button" class="${view === 'deliv' ? 'on' : ''}" data-dv="deliv">По дням доставки</button><button type="button" class="${view === 'cook' ? 'on' : ''}" data-dv="cook">По дням готовки</button>
+        <span class="muted small" style="align-self:center">${time === 'утро' ? (view === 'cook' ? 'нажимайте дни, когда кухня готовит — привезём утром на следующий день' : 'нажимайте дни, когда привезти утром — кухня приготовит накануне') : 'вечерняя доставка — в день готовки'}</span></div>
+      <div class="row" style="justify-content:space-between">
         <div><b style="font-size:16px">Выбрано: ${sel.size} из ${days}</b>${over ? ' <span class="allergen">— больше, чем дней в заказе (лишние не учтутся)</span>' : sel.size < days ? ` <span class="muted">· осталось ${days - sel.size}</span>` : ' ✓'}</div>
         <div class="row"><button class="btn btn-icon" data-pm="-1">‹</button><button class="btn btn-sm" data-pm="0">Сегодня</button><button class="btn btn-icon" data-pm="1">›</button></div></div>
       <div class="cal">${monthHtml(st.month)}${monthHtml(addMonthsDn(st.month, 1))}</div>
@@ -2288,6 +2294,8 @@ function openDayPicker({ title, startIso, days, chosen, onSave }) {
       root.addEventListener('click', e => {
         const c = e.target.closest('[data-pd]');
         if (c) { const iso = c.dataset.pd; if (sel.has(iso)) sel.delete(iso); else sel.add(iso); draw(root); return; }
+        const v = e.target.closest('[data-dv]');
+        if (v) { view = v.dataset.dv; lsSet('eh.shView', view); draw(root); return; }
         const nav = e.target.closest('[data-pm]');
         if (nav) { st.month = +nav.dataset.pm === 0 ? monthStartDn(TODAY) : addMonthsDn(st.month, +nav.dataset.pm); draw(root); return; }
         if (e.target.closest('[data-m="dpSave"]')) { closeModal(); onSave([...sel].sort()); }
@@ -2298,7 +2306,7 @@ function openDayPicker({ title, startIso, days, chosen, onSave }) {
 function pickDaysForOrder(o, after) {
   const cl = CLIENTS.get(o.clientId);
   openDayPicker({
-    title: 'Дни доставки — ' + (cl ? cl.name : ''), startIso: o.start, days: o.days, chosen: o.customDays,
+    title: 'Дни клиента — ' + (cl ? cl.name : ''), startIso: o.start, days: o.days, chosen: o.customDays, time: o.time,
     onSave: arr => {
       const added = arr.filter(x => !o.customDays.includes(x));
       o.customDays = arr;
@@ -5243,13 +5251,26 @@ const qrBlock = (D, create) => { const f = db.menu.formats.find(x => x.kbju); re
 function qrStale(D) {
   if (!menuUrl()) return false;
   const m = menuDayTexts(D);
-  return Object.keys(m).length > 0 && (qrBlock(D, false) || {}).qrSig !== textSig(JSON.stringify(m));
+  return Object.keys(m).length > 0 && (qrBlock(D, false) || {}).qrSig !== qrSigOf(m);
+}
+// подпись выложенного: меню + оформление (сменили оформление — сайт обновится); «c1» — на сайте есть карточки с дизайном
+const qrSigOf = m => textSig(JSON.stringify(m) + '|c1|' + menuTheme() + menuInk());
+// карточки как в печати (оформление этого компьютера) — страница меню по QR показывает их, текст остаётся запасным
+function menuSiteCards(D, progs) {
+  const f = db.menu.formats.find(x => x.kbju);
+  if (!f) return null;
+  const md = menuVariant(D, f.id, '', false), cards = {};
+  for (const p of progs) cards[p] = menuCardHtml(f, D, { ...stdOf(f, md, p), kbju: md.k, program: p });
+  const css = [...document.styleSheets].flatMap(sh => { try { return [...sh.cssRules]; } catch { return []; } })
+    .map(r => r.cssText).filter(t => /menu-card|\.mc-|\.ink-|\.th-|leaf-e/.test(t) && !/body\.dark|mc-preview|psheet|printdoc|mx-it/.test(t));
+  const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue(n).trim();
+  return { cls: `ink-${menuInk()} th-${menuTheme()}`, css: `:root{--font:${v('--font')};--green:${v('--green')};--red:${v('--red')}}` + css.join(''), cards };
 }
 async function publishMenuQr(D) {
   const menus = menuDayTexts(D);
   if (!menuUrl() || !Object.keys(menus).length) return;
-  await api('POST', '/api/menuday', JSON.stringify({ date: isoOf(D), menus }));
-  qrBlock(D, true).qrSig = textSig(JSON.stringify(menus));
+  await api('POST', '/api/menuday', JSON.stringify({ date: isoOf(D), menus, card: menuSiteCards(D, Object.keys(menus)) }));
+  qrBlock(D, true).qrSig = qrSigOf(menus);
   persist();
 }
 // меню на сайт выкладывает сам компьютер, не дожидаясь бирок: бирки печатают и с телефона / iPhone, где выкладки нет, —
