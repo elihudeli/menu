@@ -1,5 +1,5 @@
 // Страница меню ЕлиХудели работает без интернета: при первом открытии сохраняется в телефоне
-const CACHE = 'eh-menu-v2';
+const CACHE = 'eh-menu-v3';
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(['./', 'menu.html']))); self.skipWaiting(); });
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {
