@@ -461,11 +461,15 @@ function computeCalc(o) {
   const sk = new Set([...(o.skips || []).map(dn), ...holidaySkips(o)]); // «Праздники: НЕТ» — праздники как пропущенные дни
   const stop = o.stopped ? dn(o.stopped) : Infinity;
   const days = Math.max(0, +o.days || 0);
-  // каждый пакет дня — один день заказа, и добавленные «Добавить пакет» тоже: 2П в один день — заказ кончается на день раньше
-  // (так до каникул успевают отдать все оплаченные пакеты)
+  // каждый пакет дня — один день заказа; добавленные «Добавить пакет» — сверх дней заказа: окончание не меняется,
+  // плашка «Будет доставлено 57/56» показывает, что пакетов больше оплаченного (сами ничего не исправляем)
   const list = [], shifts = [];
   let cnt = 0;
-  const pushDay = d => { for (const t of packetsOn(o, d)) if (cnt < days) { list.push(d); shifts.push(t); cnt++; } };
+  const pushDay = d => {
+    const ps = packetsOn(o, d), extra = Math.min(ps.length - 1, Math.max(0, +((o.addPacks || {})[isoOf(d)] || 0)));
+    let got = 0;
+    ps.forEach((t, i) => { if (i >= ps.length - extra) { if (got) { list.push(d); shifts.push(t); } } else if (cnt < days) { list.push(d); shifts.push(t); cnt++; got++; } });
+  };
   if (o.dayMode === 'custom') {
     // доставка только в выбранные клиентом даты; пока выбраны не все — заказ «открыт»
     const dates = [...new Set([...(o.customDays || []), ...Object.keys(o.dayTimes || {})].map(dn))]
@@ -2501,7 +2505,7 @@ function openFreeze(o, mode = 'range', opt = {}) {
   // вид «По дням готовки»: клетка c — день готовки c: ☀ пакет на утро c+1, ☾ пакет на вечер c
   const paintCook = (c, root) => {
     const t = st.paint;
-    if (st.mode === 'packs') return packAt(c, st.packOp);
+    if (st.mode === 'packs') return packAt(c, st.packOp, root);
     if (t === 'erase') delete st.addPacks[isoOf(c)];
     if (t.startsWith('c:')) {
       const who = t.slice(2);
@@ -2534,9 +2538,14 @@ function openFreeze(o, mode = 'range', opt = {}) {
   // в этот день готовки действительно готовят (не заморожено, не пропуск, дни заказа не кончились)
   const cooksOn = (c, x) => { const k = computeCalc({ ...o, freezes: normFreezes(st.freezes), skips: st.skips, dayTimes: st.dayTimes, addPacks: st.addPacks });
     return k.set.has(c) && (!x || k.shifts.slice(countLE(k.list, c - 1), countLE(k.list, c)).includes(x)); };
-  const packAt = (c, t) => {
+  const packAt = (c, t, root) => {
     if (!canShift) return;
-    if (t === 'add' && !cooksOn(c)) { toast(`${fmtS(c)} клиенту не готовят (выходной, заморозка или дни заказа кончились) — сначала закрасьте утро или вечер в «Настроить смены доставки»`, 'bad'); return; }
+    const kNow = computeCalc({ ...o, freezes: normFreezes(st.freezes), skips: st.skips, dayTimes: st.dayTimes, addPacks: st.addPacks });
+    if (t === 'add' && !cooksOn(c)) {
+      toast(c > kNow.end && kNow.list.length >= o.days ? `Дни заказа кончились (последний день готовки ${fmtS(kNow.end)}) — чтобы везти ${fmtS(c)}, прибавьте дни кнопкой «± Дни»`
+        : `${fmtS(c)} клиенту не готовят (выходной или заморозка) — сначала закрасьте утро или вечер в «Настроить смены доставки»`, 'bad', 6000);
+      return;
+    }
     const iso = isoOf(c), n = Math.max(0, (+st.addPacks[iso] || 0) + (t === 'add' ? 1 : -1));
     if (n) st.addPacks[iso] = n; else delete st.addPacks[iso];
   };
@@ -2547,7 +2556,7 @@ function openFreeze(o, mode = 'range', opt = {}) {
     const t = st.paint;
     if (st.mode === 'packs') { // клетка — день доставки: утренний пакет готовят накануне, вечерний — в этот день
       const c = cooksOn(d - 1, 'утро') ? d - 1 : cooksOn(d, 'вечер') ? d : null;
-      return c === null ? toast(`${fmtS(d)} пакетов нет — сначала закрасьте утро или вечер в «Настроить смены доставки»`, 'bad') : packAt(c, st.packOp);
+      return c === null ? packAt(d, st.packOp, root) : packAt(c, st.packOp, root); // нет пакета — packAt объяснит почему
     }
     if (t === 'erase') { delete st.addPacks[isoOf(d - 1)]; delete st.addPacks[isoOf(d)]; }
     if (t.startsWith('c:')) { // кисть-курьер: на пакеты, которые везут в этот день; хранится по дню, когда курьер везёт
@@ -2686,7 +2695,7 @@ function openFreeze(o, mode = 'range', opt = {}) {
     const cookV = st.view === 'cook', sh = off();
     const viewHint = cookV ? 'Клетки — <b>дни готовки</b>. ' : `Клетки — <b>дни доставки</b>${sh ? ' (утренний пакет готовят накануне — программа сама сдвинет готовку на день раньше)' : ''}. `;
     const hint = st.mode === 'packs'
-      ? `Нажмите на день — клиент получит в этот день ещё один пакет: на клетке появится «2П» (3П…). «Убрать пакет» — обратно. ${cookV ? 'Клетки — <b>дни готовки</b>: пакет добавится к тому, что кухня готовит в этот день.' : 'Клетки — <b>дни доставки</b>: пакет добавится к доставке этого дня (утренний готовят накануне).'} Добавленный пакет идёт в счёт дней заказа: окончание наступит раньше (например, отдать все оплаченные пакеты до каникул). Плашка «Будет доставлено» — сколько пакетов клиент получит из дней заказа; красная, если не сходится.`
+      ? `Нажмите на день — клиент получит в этот день ещё один пакет: на клетке появится «2П» (3П…). «Убрать пакет» — обратно. ${cookV ? 'Клетки — <b>дни готовки</b>: пакет добавится к тому, что кухня готовит в этот день.' : 'Клетки — <b>дни доставки</b>: пакет добавится к доставке этого дня (утренний готовят накануне).'} Добавленный пакет — сверх дней заказа: окончание не меняется, другие пакеты не убираются. Плашка «Будет доставлено» — сколько пакетов клиент получит из оплаченных дней (57/56); красная, если не сходится — исправляйте сами.`
       : st.mode === 'shifts' && cookV
       ? 'Выберите кисть и закрашивайте дни. Клетки — <b>дни готовки</b>: что кухня готовит в этот день. <b>Жёлтый ☀ — утренний пакет, стрелка «утром на …» показывает, на какое утро его везут; коричневый ☾ — пакет везут в этот же вечер.</b> Каждый пакет — один день программы. Если в один день получится 2 пакета — программа спросит. Запутались — «Подсказка».'
       : st.mode === 'shifts'
@@ -2712,7 +2721,7 @@ function openFreeze(o, mode = 'range', opt = {}) {
         </div>
       </div>
       <div class="row" style="margin:8px 0 4px;gap:10px;flex-wrap:wrap"><div class="chips">${[['deliv', 'По дням доставки'], ['cook', 'По дням готовки']].map(([v, l]) => `<button class="${st.view === v ? 'on' : ''}" data-cm="view" data-v="${v}">${l}</button>`).join('')}</div>
-        ${shm() ? `<span class="pk-badge ${pend.list.length === o.days ? 'ok' : 'bad'}" title="Сколько пакетов клиент получит по заказу (вместе с добавленными) из оплаченных дней${pend.list.length === o.days ? '' : ' — не сходится, проверьте'}">Будет доставлено ${pend.list.length}/${o.days}</span>` : ''}</div>
+        ${shm() ? `<span class="pk-badge ${pend.list.length === o.days ? 'ok' : 'bad'}" title="Сколько пакетов клиент получит (вместе с добавленными) из оплаченных дней${pend.list.length === o.days ? '' : ' — не сходится, проверьте'}">Будет доставлено ${pend.list.length}/${o.days}</span>` : ''}</div>
       <div class="cal-hint">${hint}</div>
       ${st.mode === 'shifts' && canCour ? `<div class="cal-hint"><b>Курьер:</b> выберите курьера и нажимайте на дни — его инициал появится на пакете.
         ${cookV ? '☀ утренний пакет курьер везёт на следующее утро, ☾ вечерний — в этот же вечер' : '☀ утренний пакет курьер везёт утром этого дня, ☾ вечерний — вечером этого дня'}. Постоянный курьер — <b>${esc(o.courier || 'не назначен')}</b>.</div>
