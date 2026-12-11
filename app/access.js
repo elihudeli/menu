@@ -68,7 +68,7 @@ const firstView = () => ['mine', 'clients', 'delivery', 'packing', 'ending', 'me
 // какое право нужно для действия (кнопки data-act) и для поля (data-bind)
 const ACT_PERM = {
   newClient: 'clients.edit', newOrder: 'clients.edit', renewOrder: 'clients.edit', editOrder: 'clients.edit',
-  findReturners: 'clients.edit', changeProg: 'clients.edit', transferDays: 'clients.edit', freezeOrder: 'clients.edit',
+  findReturners: 'clients.edit', addDays: 'clients.edit', fineDel: 'clients.edit', changeProg: 'clients.edit', transferDays: 'clients.edit', freezeOrder: 'clients.edit',
   // время и смены доставки: кто меняет заказы — может всегда, старший курьер — по праву «clients.shift»
   shiftsOrder: () => (can('clients.edit') ? 'clients.edit' : can('clients.shift') ? 'clients.shift' : 'couriers.assign'), flipTime: () => (can('clients.edit') ? 'clients.edit' : 'clients.shift'), skipOrder: 'clients.edit', stopOrder: 'clients.edit', returnOrder: 'clients.edit', deleteOrder: 'clients.edit',
   deleteClient: 'clients.edit', toggleTag: 'clients.edit', pickDays: 'clients.edit', remindNow: 'clients.edit', allowDel: 'clients.edit', mergeCombo: 'clients.edit',
