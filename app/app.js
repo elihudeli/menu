@@ -221,6 +221,7 @@ function normalize(d) {
   out.packed = d.packed && typeof d.packed === 'object' ? d.packed : {};
   out.incidents = Array.isArray(d.incidents) ? d.incidents : [];
   out.audit = Array.isArray(d.audit) ? d.audit : [];
+  out.fines = Array.isArray(d.fines) ? d.fines.filter(f => f && f.id) : []; // «Статистика» → «Штрафы»
   out.menu = normalizeMenu(d.menu);
   out.finance = normalizeFinance(d.finance);
   // у офис-менеджера с сохранёнными правами «Финансы» появляются один раз; дальше управляющая может их снять
@@ -1211,10 +1212,9 @@ function clientModalParts(cl) {
         ${o.dayMode === 'custom' && isOpen ? `<button class="btn btn-sm btn-green" data-act="pickDays" data-id="${esc(o.id)}">Выбрать дни</button>` : ''}
         ${isOpen ? `<button class="btn btn-sm" data-act="changeProg" data-id="${esc(o.id)}" title="С выбранной даты — другая программа; доставленные дни остаются на прежней">⇄ Сменить программу</button>
         <button class="btn btn-sm" data-act="transferDays" data-id="${esc(o.id)}" title="Отдать часть оставшихся дней другому клиенту (или новому) — это не продажа">⇆ Передать дни</button>
-        <button class="btn btn-sm" data-act="freezeOrder" data-id="${esc(o.id)}">Заморозка (календарь)</button>
-        <button class="btn btn-sm" data-act="skipOrder" data-id="${esc(o.id)}">Отдельные дни</button>
-        <button class="btn btn-sm" data-act="shiftsOrder" data-id="${esc(o.id)}" title="Календарь: закрасить дни — утро (жёлтый), вечер (коричневый), оба — 2 пакета">Смены доставки</button>
-        <button class="btn btn-sm ${openDate(o) ? 'btn-green' : ''}" data-act="stopOrder" data-id="${esc(o.id)}">${openDate(o) ? '▶ Назначить старт' : k.indefFrom !== undefined ? '▶ Возобновить' : 'Остановить'}</button>
+        <button class="btn btn-sm" data-act="addDays" data-id="${esc(o.id)}" title="Прибавить или убрать дни заказа">± Дни</button>
+        <button class="btn btn-sm" data-act="freezeOrder" data-id="${esc(o.id)}" title="Календарь: заморозка, отдельные дни, смены доставки, добавить пакет">❄︎ Доставки</button>
+        <button class="btn btn-sm ${openDate(o) ? 'btn-green' : ''}" data-act="stopOrder" data-id="${esc(o.id)}">${openDate(o) ? '▶ Назначить старт' : k.indefFrom !== undefined ? '▶ Возобновить' : '⏹︎ Остановить'}</button>
         <button class="btn btn-sm btn-red" data-act="returnOrder" data-id="${esc(o.id)}" title="Клиент прекращает питание — ставится пометка «Возврат»">↩ Возврат</button>` : ''}
         ${st === 'stopped' ? `<button class="btn btn-sm" data-act="stopOrder" data-id="${esc(o.id)}">Возобновить</button>` : ''}
         <button class="btn btn-sm btn-green" data-act="renewOrder" data-id="${esc(o.id)}">↻ Продлить</button>
@@ -2141,6 +2141,7 @@ function openOrderForm({ newClient = false, clientId = null, order = null, prefi
           logText = `Новый клиент: ${nc.name}, ${progLabel(x.program)} с ${fmt(dn(x.start))} на ${x.days} дн.`;
         }
         const { stages: stg, ...rest } = x;
+        let fineN = 0;
         if (order) {
           const was = { days: order.days, start: order.start, program: order.program, time: order.time, courier: order.courier, manager: order.manager, end: calc(order).end };
           const chg = [];
@@ -2151,6 +2152,7 @@ function openOrderForm({ newClient = false, clientId = null, order = null, prefi
           if (was.courier !== rest.courier) chg.push(`курьер ${was.courier || '—'} → ${rest.courier || '—'}`);
           if (was.manager !== rest.manager) chg.push(`ответственный ${was.manager || '—'} → ${rest.manager || '—'}`);
           const activeNow = orderState(order, TODAY) !== 'done';
+          if (rest.days > was.days) fineN = rest.days - was.days;
           if (was.days !== rest.days || was.start !== rest.start || was.program !== rest.program) {
             audit(`Заказ ${CLIENTS.get(order.clientId)?.name || ''}: ${chg.join('; ')}${activeNow ? ' — заказ действующий' : ''}`, {
               kind: rest.days > was.days ? 'days+' : rest.days < was.days ? 'days-' : 'order', cid: order.clientId, days: rest.days - was.days,
@@ -2194,6 +2196,7 @@ function openOrderForm({ newClient = false, clientId = null, order = null, prefi
         closeModal();
         commit(logText);
         toast('Сохранено', 'ok');
+        if (fineN) askFine(order, fineN);
         if (newClient) openClientModal(cid);
         if (more) openOrderForm({ clientId: cid, another: true });
       };
@@ -4392,9 +4395,86 @@ function progByManager(kinds) {
 }
 function viewStats() {
   const st = S.stp || (S.stp = { kind: 'week', off: 0 });
-  return `<div class="page-head"><h1>Статистика</h1><div class="spacer"></div>
+  const sub = `<div class="chips">${[['', 'Статистика'], ['fines', 'Штрафы']].map(([k, l]) => `<button class="${(S.stSub || '') === k ? 'on' : ''}" data-act="stSub" data-v="${k}">${l}</button>`).join('')}</div>`;
+  if (S.stSub === 'fines') return `<div class="page-head"><h1>Статистика</h1><div class="spacer"></div>${sub}</div>${viewFines()}`;
+  return `<div class="page-head"><h1>Статистика</h1><div class="spacer"></div>${sub}
     <div class="chips">${PERIODS.map(([k, l]) => `<button class="${st.kind === k ? 'on' : ''}" data-act="stKind" data-v="${k}">${l}</button>`).join('')}</div></div>
     ${st.kind === 'all' ? viewStatsAll() : viewStatsPeriod()}`;
+}
+// «Штрафы»: менеджер, клиент, сколько дней добавили — отчёт за неделю (ПН–ВС). Снятый штраф остаётся зачёркнутым и алым в журнале управляющей.
+function viewFines() {
+  const w0 = TODAY - wdOf(TODAY) + (S.fineOff || 0) * 7, w1 = w0 + 6;
+  const list = (db.fines || []).filter(f => { const d = dn(f.at.slice(0, 10)); return d >= w0 && d <= w1; }).sort((a, b) => (a.at < b.at ? 1 : -1));
+  const live = list.filter(f => !f.removed);
+  const byM = [...groupBy(live, f => f.manager).entries()].sort((a, b) => b[1].length - a[1].length);
+  return `<div class="card"><div class="row" style="margin-bottom:10px">
+      <button class="btn btn-sm" data-act="fineWeek" data-v="-1">‹</button><b>Неделя ${fmtS(w0)} – ${fmtS(w1)}</b><button class="btn btn-sm" data-act="fineWeek" data-v="1">›</button>
+      ${S.fineOff ? '<button class="btn btn-sm" data-act="fineWeek" data-v="0">Эта неделя</button>' : ''}<div class="spacer"></div>
+      <span class="muted small">штрафов ${live.length}, дней ${live.reduce((a, f) => a + f.days, 0)}</span></div>
+    ${byM.length ? `<div class="row" style="gap:14px;margin-bottom:10px">${byM.map(([m, l]) => `<span>${chip('managers', m)} <b>${l.length}</b> шт., +${l.reduce((a, f) => a + f.days, 0)} дн.</span>`).join('')}</div>` : ''}
+    <table class="t compact"><thead><tr><th>Когда</th><th>Менеджер</th><th>Клиент</th><th>Дней</th><th>Оштрафовал</th><th></th></tr></thead><tbody>
+    ${list.map(f => `<tr${f.removed ? ' class="muted" style="text-decoration:line-through"' : ''}><td class="nowrap">${fmtStamp(f.at)}</td><td>${chip('managers', f.manager)}</td>
+      <td>${CLIENTS.get(f.cid) ? `<a data-act="openClient" data-id="${esc(f.cid)}">${esc(CLIENTS.get(f.cid).name)}</a>` : '—'}</td><td>+${f.days}</td><td>${esc(f.by || '—')}</td>
+      <td class="nowrap">${f.removed ? `<span class="small" style="text-decoration:none">убран ${fmtStamp(f.removed)}${f.removedBy ? ' · ' + esc(f.removedBy) : ''}</span>` : `<button class="btn btn-sm" data-act="fineDel" data-id="${esc(f.id)}">Штраф убрать</button>`}</td></tr>`).join('')
+      || '<tr><td colspan="6" class="empty">Штрафов за эту неделю нет</td></tr>'}
+    </tbody></table></div>`;
+}
+// «Оштрафовать менеджера?» — после того как клиенту добавили дни
+function askFine(o, n) {
+  const cl = CLIENTS.get(o.clientId);
+  const ms = uniq([o.manager, ...db.lists.managers].filter(Boolean));
+  openModal({
+    title: 'Оштрафовать менеджера?',
+    body: `<p>Клиенту <b>${esc(cl?.name || '')}</b> добавлено <b>${n}</b> дн.</p>
+      <label class="field"><span>Менеджер</span><select class="input" name="m"><option value="">— выберите —</option>${opts(ms, o.manager)}</select></label>`,
+    foot: '<button class="btn" data-act="closeModal">Нет</button><button class="btn btn-red" data-m="yes">Да, оштрафовать</button>',
+    onMount(root) {
+      $('[data-m="yes"]', root).addEventListener('click', () => {
+        const m = root.querySelector('[name="m"]').value;
+        if (!m) { toast('Выберите менеджера', 'bad'); return; }
+        db.fines = [...(db.fines || []), { id: uid('fn'), at: localIso(), by: operator(), manager: m, cid: o.clientId, oid: o.id, days: n }];
+        audit(`Штраф: ${m} — ${cl?.name || ''}, +${n} дн.`, { kind: 'fine', cid: o.clientId, days: n });
+        closeModal();
+        commit(`Штраф менеджеру ${m}: ${cl?.name || ''}, +${n} дн.`);
+        toast('Штраф записан — «Статистика» → «Штрафы»', 'ok');
+      });
+    },
+  });
+}
+// «± Дни» в карточке заказа: прибавить / отнять дни без «Изменить»
+function openAddDays(o0) {
+  const cl = CLIENTS.get(o0.clientId), list = CINFO.get(cl.id).orders.slice().reverse();
+  const lbl = x => { const k = calc(x); return `${progLabel(x.program)} · ${fmtS(k.start)}–${fmtS(k.end)} · ${x.days} дн.${x === o0 ? ' (этот)' : ''}`; };
+  openModal({
+    title: 'Дни — ' + cl.name,
+    body: `<div class="form">
+      <label class="field full"><span>Заказ</span><select class="input" name="o">${list.map(x => `<option value="${esc(x.id)}" ${x === o0 ? 'selected' : ''}>${esc(lbl(x))}</option>`).join('')}</select></label>
+      <div class="field"><span>Сколько дней (минус — отнять)</span><div class="row" style="gap:6px"><button type="button" class="btn btn-sm" data-m="-1">−</button>
+        <input class="input" type="number" name="n" value="1" style="width:90px"><button type="button" class="btn btn-sm" data-m="1">+</button></div></div>
+      </div><div class="muted" id="adPrev" style="margin-top:10px"></div>`,
+    foot: '<button class="btn" data-act="closeModal">Отмена</button><button class="btn btn-green" data-m="save">Сохранить</button>',
+    onMount(root) {
+      const o = () => ORDERS.get(root.querySelector('[name="o"]').value), n = () => parseInt(root.querySelector('[name="n"]').value, 10) || 0;
+      const prev = () => { const x = o(), d = x.days + n(); $('#adPrev', root).innerHTML = d < 1 ? 'Меньше 1 дня нельзя' : `Дней: ${x.days} → <b>${d}</b>, окончание ${fmt(computeCalc({ ...x, days: d }).end)}`; };
+      root.addEventListener('input', prev); root.addEventListener('change', prev);
+      root.addEventListener('click', e => {
+        const b = e.target.closest('[data-m]');
+        if (!b) return;
+        if (b.dataset.m !== 'save') { root.querySelector('[name="n"]').value = n() + +b.dataset.m; prev(); return; }
+        const x = o(), k = n(), was = x.days;
+        if (!k) { toast('Укажите, сколько дней', 'bad'); return; }
+        if (was + k < 1) { toast('Меньше 1 дня нельзя', 'bad'); return; }
+        const active = orderState(x, TODAY) !== 'done';
+        x.days += k; touch(x);
+        audit(`Заказ ${cl.name}: дней ${was} → ${x.days} (${k > 0 ? '+' : ''}${k}), кнопка «Дни»${active ? ' — заказ действующий' : ''}`,
+          { kind: k > 0 ? 'days+' : 'days-', cid: cl.id, days: k, sev: k > 0 && active ? 'warn' : 'info' });
+        closeModal();
+        commit(`${cl.name}: дней ${was} → ${x.days}`);
+        if (k > 0) askFine(x, k);
+      });
+      prev();
+    },
+  });
 }
 function viewStatsAll() {
   const counts = { active: 0, idle: 0, archive: 0 };
@@ -7370,7 +7450,7 @@ async function loadBackups() {
   try { S.backups = (await api('GET', '/api/backups')).backups; } catch (e) { S.backups = []; toast(e.message, 'bad'); }
   if (S.view === 'journal') render();
 }
-const AUDIT_KIND = { 'days+': 'Добавили дни', 'days-': 'Отняли дни', order: '✎ Изменён заказ', freeze: 'Заморозка / остановка',
+const AUDIT_KIND = { fine: 'Штраф', 'days+': 'Добавили дни', 'days-': 'Отняли дни', order: '✎ Изменён заказ', freeze: 'Заморозка / остановка',
   delete: '✕ Удаление', return: '↩ Возврат', restore: 'Восстановление базы', import: 'Загрузка файла', incident: 'Неполадки',
   bulk: 'Массовое назначение', allergy: 'Разрешено при аллергии', profile: 'Профиль клиента', pin: 'PIN', role: 'Вход/выход', other: '•' };
 function viewManager() {
@@ -7379,7 +7459,7 @@ function viewManager() {
   const from = st.period === 'today' ? isoOf(TODAY) : st.period === 'week' ? isoOf(TODAY - 6) : st.period === 'month' ? isoOf(TODAY - 30) : '';
   const q = st.q.trim().toLowerCase();
   const all = (db.audit || []).filter(x => !from || x.at >= from);
-  const list = all.filter(x => (!st.onlyWarn || x.sev === 'warn') && (!st.kind || x.kind === st.kind) && (!q || x.text.toLowerCase().includes(q) || (x.who || '').toLowerCase().includes(q))).slice().reverse().slice(0, 500);
+  const list = all.filter(x => (!st.onlyWarn || x.sev === 'warn' || x.sev === 'red') && (!st.kind || x.kind === st.kind) && (!q || x.text.toLowerCase().includes(q) || (x.who || '').toLowerCase().includes(q))).slice().reverse().slice(0, 500);
   const plus = all.filter(x => x.kind === 'days+'), minus = all.filter(x => x.kind === 'days-' || x.kind === 'return');
   const sum = l => l.reduce((a, x) => a + Math.abs(x.days || 0), 0);
   const byWho = [...groupBy(all.filter(x => x.sev === 'warn'), x => x.who || '—').entries()].sort((a, b) => b[1].length - a[1].length);
@@ -7405,7 +7485,7 @@ function viewManager() {
         <label class="row small" style="gap:5px"><input type="checkbox" data-bind="mjWarn" ${st.onlyWarn ? 'checked' : ''}> только подозрительные</label>
       </div>
       <table class="t compact"><thead><tr><th>Когда</th><th>Кто</th><th>Событие</th><th>Подробно</th></tr></thead><tbody>
-      ${list.map(x => `<tr class="${x.sev === 'warn' ? 'aud-warn' : ''}"><td class="nowrap">${fmtStamp(x.at)}</td><td class="nowrap">${x.who ? chip('managers', x.who) : '—'}</td>
+      ${list.map(x => `<tr class="${x.sev === 'red' ? 'aud-red' : x.sev === 'warn' ? 'aud-warn' : ''}"><td class="nowrap">${fmtStamp(x.at)}</td><td class="nowrap">${x.who ? chip('managers', x.who) : '—'}</td>
         <td class="nowrap">${AUDIT_KIND[x.kind] || x.kind}</td>
         <td>${x.cid && CLIENTS.get(x.cid) ? `<a data-act="openClient" data-id="${esc(x.cid)}">${esc(x.text)}</a>` : esc(x.text)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">Нет событий</td></tr>'}
       </tbody></table>
@@ -8080,6 +8160,10 @@ function mergeDb(a, b) {
   const seenA = new Set(out.audit.map(x => x.at + x.text));
   for (const x of b.audit || []) if (!seenA.has(x.at + x.text)) out.audit.push(x);
   out.audit.sort((x, y) => (x.at < y.at ? -1 : 1));
+  for (const x of b.fines || []) { // штраф с обеих сторон: снятый где-то — снят
+    const y = out.fines.find(z => z.id === x.id);
+    if (!y) out.fines.push(x); else if (x.removed && !y.removed) Object.assign(y, { removed: x.removed, removedBy: x.removedBy });
+  }
   if (b.settings.mgrPin && b.settings.mgrPinAt > (out.settings.mgrPinAt || '')) { out.settings.mgrPin = b.settings.mgrPin; out.settings.mgrPinAt = b.settings.mgrPinAt; }
   if ((b.settings.devPermsAt || '') > (out.settings.devPermsAt || '')) { out.settings.devPerms = b.settings.devPerms; out.settings.devPermsAt = b.settings.devPermsAt; }
   if ((b.settings.devRemovedAt || '') > (out.settings.devRemovedAt || '')) { out.settings.devRemoved = b.settings.devRemoved; out.settings.devRemovedAt = b.settings.devRemovedAt; }
@@ -8185,7 +8269,7 @@ function showImportPreview(filename, kind, inc, raw, stats) {
         }
         if (b.dataset.m === 'replace') {
           // Excel-база — это только клиенты и заказы: роли, настройки, меню и журнал управляющей остаются свои
-          db = normalize(kind === 'legacy' ? { ...inc, settings: db.settings, menu: db.menu, audit: db.audit, finance: db.finance } : { ...inc });
+          db = normalize(kind === 'legacy' ? { ...inc, settings: db.settings, menu: db.menu, audit: db.audit, fines: db.fines, finance: db.finance } : { ...inc });
           db.settings.operator = operator || db.settings.operator;
         } else {
           db = mergeDb(db, inc);
@@ -8224,6 +8308,18 @@ const ACT = {
   transferDays: d => openTransferDays(d.id ? ORDERS.get(d.id) || null : null),
   editOrder: d => { const o = ORDERS.get(d.id); if (o) openOrderForm({ clientId: o.clientId, order: o }); },
   freezeOrder: d => { const o = ORDERS.get(d.id); if (o) openFreeze(o); },
+  addDays: d => { const o = ORDERS.get(d.id); if (o) openAddDays(o); },
+  stSub: d => { S.stSub = d.v; render(); },
+  fineWeek: d => { S.fineOff = +d.v ? (S.fineOff || 0) + +d.v : 0; render(); },
+  fineDel: d => {
+    const f = (db.fines || []).find(x => x.id === d.id), cl = f && CLIENTS.get(f.cid);
+    if (!f) return;
+    confirmBox('Штраф убрать?', `${esc(f.manager)} — ${esc(cl?.name || '')}, +${f.days} дн. Это будет видно в журнале управляющей.`, 'Штраф убрать', () => {
+      Object.assign(f, { removed: localIso(), removedBy: operator() });
+      audit(`Штраф убран: ${f.manager} — ${cl?.name || ''}, +${f.days} дн. (был от ${fmtStamp(f.at)})`, { kind: 'fine', cid: f.cid, days: f.days, sev: 'red' });
+      commit(`Штраф убран: ${f.manager} — ${cl?.name || ''}`);
+    });
+  },
   shiftsOrder: d => { const o = ORDERS.get(d.id); if (o) openFreeze(o, 'shifts'); },
   flipTime: d => {
     const o = ORDERS.get(d.id), cl = o && CLIENTS.get(o.clientId);
@@ -9547,7 +9643,7 @@ setInterval(() => {
 function openSubs(oid = '', preset = null) {
   const o = oid ? ORDERS.get(oid) : null, cl = o && CLIENTS.get(o.clientId);
   // по умолчанию — «Отдельные даты» с сегодняшним днём: замена с сегодняшнего вечера (утренняя доставка сегодня уже была)
-  const st = { kind: 'dates', wd: [0, 0, 0, 0, 0, 0, 0], dates: (preset?.dates || [isoOf(TODAY)]).slice(), who: preset?.ids ? 'some' : 'all', pick: new Set(preset?.ids || []), shift: preset?.shift || '' };
+  const st = { kind: 'dates', wd: [0, 0, 0, 0, 0, 0, 0], dates: (preset?.dates || [isoOf(TODAY)]).slice(), who: preset?.ids ? 'some' : 'all', pick: new Set(preset?.ids || []), shift: preset?.shift || '', dsh: {} }; // dsh: дата → своя смена («Сегодня вечером», «Завтра утром»)
   const from0 = preset?.ids ? (ORDERS.get(preset.ids[0])?.courier || '') : '';
   // клиенты курьера для «определённых»: идущий или будущий заказ, где он основной (и выбранные в «Доставке»)
   const pickList = from => {
@@ -9582,7 +9678,8 @@ function openSubs(oid = '', preset = null) {
         <label class="field" data-show="week range"><span id="subS">С (необязательно)</span><input class="input" type="date" name="s" value="${isoOf(TODAY)}"></label>
         <label class="field" data-show="week range"><span id="subE">По (необязательно)</span><input class="input" type="date" name="e"></label>
         <div class="field full" data-show="dates" hidden><span>Даты доставки (на каждую — один раз; сегодня — с сегодняшнего вечера)</span><div class="row" style="gap:6px"><input class="input" type="date" name="d" value="${isoOf(TODAY + 1)}" style="width:170px">
-          <button type="button" class="btn btn-sm" data-m="addDate">Добавить дату</button></div><div id="subDates" class="row small mt" style="gap:6px"></div></div>
+          <button type="button" class="btn btn-sm" data-m="addDate">Добавить дату</button>
+          <button type="button" class="btn btn-sm" data-m="tonight">☾ Сегодня вечером</button><button type="button" class="btn btn-sm" data-m="tmrMorning">☀ Завтра утром</button></div><div id="subDates" class="row small mt" style="gap:6px"></div></div>
       </div>`,
     foot: `<button class="btn" data-act="closeModal">Закрыть</button><button class="btn btn-green" data-m="save">${o ? 'Назначить' : 'Добавить замену'}</button>`,
     onMount(root) {
@@ -9609,7 +9706,7 @@ function openSubs(oid = '', preset = null) {
         $$('[data-show]', root).forEach(el => { el.hidden = !el.dataset.show.split(' ').includes(st.kind); });
         $('#subS', root).textContent = st.kind === 'range' ? 'С' : 'С (необязательно)';
         $('#subE', root).textContent = st.kind === 'range' ? 'По (включительно)' : 'По (необязательно)';
-        $('#subDates', root).innerHTML = st.dates.map(d => `<span class="tag">${fmtS(dn(d))} <a data-d="${d}">✕</a></span>`).join('');
+        $('#subDates', root).innerHTML = st.dates.map(d => `<span class="tag">${fmtS(dn(d))}${st.dsh[d] ? (st.dsh[d] === 'утро' ? ' утром' : ' вечером') : ''} <a data-d="${d}">✕</a></span>`).join('');
       };
       root.addEventListener('click', e => {
         const b = e.target.closest('button, a');
@@ -9618,7 +9715,12 @@ function openSubs(oid = '', preset = null) {
         else if (b.dataset.sh !== undefined) { st.shift = b.dataset.sh; $$('#subShift button', root).forEach(x => x.classList.toggle('on', x.dataset.sh === st.shift)); }
         else if (b.dataset.k) { st.kind = b.dataset.k; show(); }
         else if (b.dataset.i !== undefined) { st.wd[+b.dataset.i] ^= 1; b.classList.toggle('on', !!st.wd[+b.dataset.i]); }
-        else if (b.dataset.d) { st.dates = st.dates.filter(x => x !== b.dataset.d); show(); }
+        else if (b.dataset.d) { st.dates = st.dates.filter(x => x !== b.dataset.d); delete st.dsh[b.dataset.d]; show(); }
+        else if (b.dataset.m === 'tonight' || b.dataset.m === 'tmrMorning') {
+          const [d, t] = b.dataset.m === 'tonight' ? [isoOf(TODAY), 'вечер'] : [isoOf(TODAY + 1), 'утро'];
+          if (!st.dates.includes(d)) st.dates.push(d);
+          st.dates.sort(); st.dsh[d] = t; show();
+        }
         else if (b.dataset.m === 'addDate') {
           const inp = root.querySelector('[name="d"]'), v = inp.value;
           if (v && !st.dates.includes(v)) st.dates.push(v);
@@ -9636,25 +9738,27 @@ function openSubs(oid = '', preset = null) {
           if (st.kind === 'range' && (!s || !en)) { toast('Укажите даты «с» и «по»', 'bad'); return; }
           if (st.kind !== 'dates' && s && en && en < s) { toast('Дата «по» раньше даты «с»', 'bad'); return; }
           if (st.kind === 'dates' && !st.dates.length) { toast('Добавьте хотя бы одну дату', 'bad'); return; }
+          // даты со своей сменой («Сегодня вечером») — отдельным правилом на каждую смену
+          const groups = st.kind !== 'dates' ? [[[], st.shift]]
+            : Object.entries(st.dates.reduce((m, d) => { const k = st.dsh[d] ?? st.shift; (m[k] ||= []).push(d); return m; }, {})).map(([k, ds]) => [ds, k]);
+          const at = localIso(), bases = groups.map(([ds, sh]) => ({ to, kind: st.kind, wd: st.kind === 'week' ? st.wd.slice() : [], start: st.kind === 'dates' ? '' : s, end: st.kind === 'dates' ? '' : en, dates: ds, shift: sh, at }));
+          const btxt = bases.map(subText).join('; ');
           if (!o && st.who === 'some') { // определённые клиенты: своя замена у каждого выбранного заказа
             const ids = [...st.pick].filter(id => ORDERS.get(id) && (ORDERS.get(id).courier || '') !== to);
             if (!ids.length) { toast('Отметьте клиентов', 'bad'); return; }
-            const at = localIso(), base = { to, kind: st.kind, wd: st.kind === 'week' ? st.wd.slice() : [], start: st.kind === 'dates' ? '' : s, end: st.kind === 'dates' ? '' : en, dates: st.kind === 'dates' ? st.dates.slice() : [], shift: st.shift, at };
-            db.settings.courierSubs = [...subsList(), ...ids.map(id => ({ ...base, id: uid('cs'), from: ORDERS.get(id).courier || '', oid: id }))];
+            db.settings.courierSubs = [...subsList(), ...ids.flatMap(id => bases.map(base => ({ ...base, id: uid('cs'), from: ORDERS.get(id).courier || '', oid: id })))];
             db.settings.courierSubsAt = localIso();
             closeModal();
-            commit(`Временный курьер ${to} у ${ids.length} клиентов (${uniq(ids.map(id => ORDERS.get(id).courier || 'без курьера')).join(', ')}) — ${subText(base)}: ${ids.map(id => CLIENTS.get(ORDERS.get(id).clientId)?.name || '').join(', ')}`);
+            commit(`Временный курьер ${to} у ${ids.length} клиентов (${uniq(ids.map(id => ORDERS.get(id).courier || 'без курьера')).join(', ')}) — ${btxt}: ${ids.map(id => CLIENTS.get(ORDERS.get(id).clientId)?.name || '').join(', ')}`);
             toast(`Передано ${to}: ${ids.length} клиентов`, 'ok');
             S.dsel = new Set();
             render();
             return;
           }
-          const r = { id: uid('cs'), to, from, oid: only ? o.id : '', kind: st.kind, wd: st.kind === 'week' ? st.wd.slice() : [],
-            start: st.kind === 'dates' ? '' : s, end: st.kind === 'dates' ? '' : en, dates: st.kind === 'dates' ? st.dates.slice() : [], shift: st.shift, at: localIso() };
-          db.settings.courierSubs = [...subsList(), r];
+          db.settings.courierSubs = [...subsList(), ...bases.map(base => ({ id: uid('cs'), from, oid: only ? o.id : '', ...base }))];
           db.settings.courierSubsAt = localIso();
           closeModal();
-          commit(`Замена курьера: ${to} вместо ${from || 'без курьера'}${only ? ` у ${cl?.name || ''}` : ' у всех его клиентов'} — ${subText(r)}`);
+          commit(`Замена курьера: ${to} вместо ${from || 'без курьера'}${only ? ` у ${cl?.name || ''}` : ' у всех его клиентов'} — ${btxt}`);
           toast('Замена добавлена', 'ok');
           openSubs(oid);
         }
