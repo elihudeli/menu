@@ -539,11 +539,29 @@ async function syncTick() {
     if (window.EHAndroid) updateBox({ title: 'Вышло обновление программы', lines: (st.news && st.news.lines) || [], go: () => location.reload(), later: () => setTimeout(() => { S.updToast = false; }, 30 * 60e3) });
     else checkAppUpdate();
   }
+  if (await phoneIdleRelease(st)) return;
   if (!prev || prev.mode !== st.mode || JSON.stringify(prev.holder) !== JSON.stringify(st.holder)) {
     if (prev && prev.mode === 'viewer' && st.mode === 'owner') toast('Программа теперь у вас — можно работать', 'ok', 6000);
     if (prev && prev.mode === 'owner' && st.mode === 'viewer') toast(viewerMsg(), 'bad', 8000);
     render();
   } else renderOwner();
+}
+// Телефон (приложение и сайт-версия) взял программу, а изменений нет 60 секунд — отдаём её другим и смотрим как читатель:
+// телефон не держит базу, пока офис ждёт. Снова менять — «Взять программу». Пока открыто окно (форма, календарь) — не отдаём.
+const PHONE_IDLE = 60e3;
+async function phoneIdleRelease(st) {
+  if (st.mode !== 'owner') { S.ownSince = 0; return false; }
+  if (!S.ownSince) S.ownSince = Date.now();
+  if (!isPhone() || dirty || st.dirty || st.needMerge || S.idleReleasing || $('.modal')) return false;
+  if (Date.now() - Math.max(S.ownSince, S.lastEdit || 0) < PHONE_IDLE) return false;
+  S.idleReleasing = true;
+  try {
+    S.sync = await api('POST', '/api/sync/release', '{}');
+    S.ownSince = 0;
+    toast('Изменений не было минуту — программа отдана другим, у вас просмотр. Чтобы снова менять, нажмите «Взять программу».', 'ok', 8000);
+    render();
+    return true;
+  } catch { return false; } finally { S.idleReleasing = false; }
 }
 // «Что нового»: после обновления программы каждый сотрудник на этом компьютере видит это окно один раз
 function showNews(n) {
