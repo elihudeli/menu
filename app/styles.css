@@ -580,6 +580,7 @@ body.dark .addr-hint { background: #3a3320; }
 .pr-prev { margin-top: 12px; max-height: 58vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: #e9eae6; }
 .pr-prev iframe { width: 100%; min-height: 420px; border: 0; display: block; }
 .t tr.aud-warn td { background: #fdecea; }
+.t tr.aud-red td { background: #f4b6b0; color: #7b1010; font-weight: 600; } /* штраф убрали */
 .op-mgr { border-color: #1d1d1b; }
 .nav a[hidden] { display: none !important; }
 .pc-kcal { font-size: 11px; color: var(--muted); margin-left: 8px; } .pc-kcal input { width: 80px; padding: 2px 6px; font-size: 12px; }
@@ -631,6 +632,7 @@ body.dark .mc-preview, body.dark .pr-prev { background: #252a33; }
 body.dark .badge.active { background: #1f3a2d; color: #8fd6a0; } body.dark .badge.idle { background: #3d3418; color: #f0d58a; }
 body.dark .badge.archive { background: #2e343e; color: #c2c7cf; }
 body.dark .cf-card { background: #2c1b19; } body.dark .t tr.aud-warn td, body.dark .t tr.as-new td { background: #3a201d; }
+body.dark .t tr.aud-red td { background: #6b1a14; color: #ffd0cc; }
 body.dark .t tr.group td { background: #1f3a2d; color: #8fd6a0; }
 body.dark .indiv-row td, body.dark .group-card.indiv > header { background: #3a2c1a; }
 body.dark .asif-lane { border-bottom-color: #363d48; } body.dark .asif-say { background: #1e222a; color: var(--ink); }
