@@ -9546,7 +9546,8 @@ setInterval(() => {
 // preset — из «Доставки»: { ids: заказы выбранных клиентов, dates: [дата] } — сразу «определённые клиенты» на эту доставку
 function openSubs(oid = '', preset = null) {
   const o = oid ? ORDERS.get(oid) : null, cl = o && CLIENTS.get(o.clientId);
-  const st = { kind: preset?.dates ? 'dates' : 'week', wd: [0, 0, 0, 0, 0, 0, 0], dates: (preset?.dates || []).slice(), who: preset?.ids ? 'some' : 'all', pick: new Set(preset?.ids || []), shift: preset?.shift || '' };
+  // по умолчанию — «Отдельные даты» с сегодняшним днём: замена с сегодняшнего вечера (утренняя доставка сегодня уже была)
+  const st = { kind: 'dates', wd: [0, 0, 0, 0, 0, 0, 0], dates: (preset?.dates || [isoOf(TODAY)]).slice(), who: preset?.ids ? 'some' : 'all', pick: new Set(preset?.ids || []), shift: preset?.shift || '' };
   const from0 = preset?.ids ? (ORDERS.get(preset.ids[0])?.courier || '') : '';
   // клиенты курьера для «определённых»: идущий или будущий заказ, где он основной (и выбранные в «Доставке»)
   const pickList = from => {
@@ -9575,12 +9576,12 @@ function openSubs(oid = '', preset = null) {
         <div class="field full"><span>Какие доставки</span><div class="chips" id="subShift">${[['', 'Все доставки'], ['утро', 'Заменить утренние доставки'], ['вечер', 'Заменить вечерние доставки']]
     .map(([k, l]) => `<button type="button" data-sh="${k}" class="${k === st.shift ? 'on' : ''}">${l}</button>`).join('')}</div></div>
         <label class="field"><span>${o ? 'Временный курьер' : 'Кто заменяет'}</span><select class="input" name="to"><option value="">— выберите —</option>${courAll('')}</select></label>
-        <div class="field full"><span>Когда</span><div class="chips" id="subKind">${[['week', 'По дням недели'], ['range', 'На период'], ['dates', 'Отдельные даты']]
+        <div class="field full"><span>Когда</span><div class="chips" id="subKind">${[['dates', 'Отдельные даты'], ['week', 'По дням недели'], ['range', 'На период']]
     .map(([k, l]) => `<button type="button" data-k="${k}" class="${k === st.kind ? 'on' : ''}">${l}</button>`).join('')}</div></div>
         <div class="field full" data-show="week"><span>Дни недели (каждую неделю)</span><div class="chips" id="subWd">${WD_NAMES.map((l, i) => `<button type="button" data-i="${i}">${l}</button>`).join('')}</div></div>
-        <label class="field" data-show="week range"><span id="subS">С (необязательно)</span><input class="input" type="date" name="s"></label>
+        <label class="field" data-show="week range"><span id="subS">С (необязательно)</span><input class="input" type="date" name="s" value="${isoOf(TODAY)}"></label>
         <label class="field" data-show="week range"><span id="subE">По (необязательно)</span><input class="input" type="date" name="e"></label>
-        <div class="field full" data-show="dates" hidden><span>Даты (на каждую — один раз)</span><div class="row" style="gap:6px"><input class="input" type="date" name="d" style="width:170px">
+        <div class="field full" data-show="dates" hidden><span>Даты доставки (на каждую — один раз; сегодня — с сегодняшнего вечера)</span><div class="row" style="gap:6px"><input class="input" type="date" name="d" value="${isoOf(TODAY + 1)}" style="width:170px">
           <button type="button" class="btn btn-sm" data-m="addDate">Добавить дату</button></div><div id="subDates" class="row small mt" style="gap:6px"></div></div>
       </div>`,
     foot: `<button class="btn" data-act="closeModal">Закрыть</button><button class="btn btn-green" data-m="save">${o ? 'Назначить' : 'Добавить замену'}</button>`,
@@ -9618,7 +9619,13 @@ function openSubs(oid = '', preset = null) {
         else if (b.dataset.k) { st.kind = b.dataset.k; show(); }
         else if (b.dataset.i !== undefined) { st.wd[+b.dataset.i] ^= 1; b.classList.toggle('on', !!st.wd[+b.dataset.i]); }
         else if (b.dataset.d) { st.dates = st.dates.filter(x => x !== b.dataset.d); show(); }
-        else if (b.dataset.m === 'addDate') { const v = root.querySelector('[name="d"]').value; if (v && !st.dates.includes(v)) st.dates.push(v); st.dates.sort(); show(); }
+        else if (b.dataset.m === 'addDate') {
+          const inp = root.querySelector('[name="d"]'), v = inp.value;
+          if (v && !st.dates.includes(v)) st.dates.push(v);
+          st.dates.sort();
+          if (v) inp.value = isoOf(dn(v) + 1); // следующую дату — на день позже
+          show();
+        }
         else if (b.dataset.m === 'save') {
           const val = n => root.querySelector(`[name="${n}"]`)?.value || '';
           const only = o && root.querySelector('[name="only"]').checked, from = o ? o.courier || '' : val('from'), to = val('to'), s = val('s'), en = val('e');
