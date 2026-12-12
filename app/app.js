@@ -1919,27 +1919,19 @@ function openOrderForm({ newClient = false, clientId = null, order = null, prefi
       // этапы: из заказа, иначе из шаблона программы; для заказа их можно менять (дни, количество этапов)
       let stages = base.stages ? base.stages.map(x => ({ ...x })) : (comboOf(v.program)?.stages || null);
       let stagesProg = v.program;
-      const syncStages = () => {
-        if (!stages) return;
-        stages = $$('.stg-row', root).map(r => ({ label: $('.stg-l', r).value.trim(), days: parseInt($('.stg-d', r).value, 10) || 0 }));
-      };
+      const syncStages = () => {}; // этапы правятся в отдельном окне «Этапы заказа»
       const renderStages = () => {
         const box = $('#stagesField', root);
         const daysInp = root.querySelector('[name="days"]');
         if (!stages) {
-          box.innerHTML = `<span>Этапы</span><div><button type="button" class="btn btn-sm" data-m="stgOn">+ Разбить программу на этапы</button></div>`;
+          box.innerHTML = `<div><button type="button" class="btn btn-sm" data-m="stgEdit" title="Чередовать программы: например 7 дней 1200 → 3 дня ДЕТОКС → 7 дней 900">⇄ Сделать этапы заказа</button></div>`;
           daysInp.readOnly = false;
           return;
         }
-        const tpl = comboOf(root.querySelector('[name="program"]').value);
-        box.innerHTML = `<span>Этапы программы${tpl ? ' (шаблон «' + esc(tpl.name) + '», для этого клиента можно изменить)' : ''}</span>
-          <div class="stages">${stages.map((x, i) => `<div class="stg-row"><b class="stg-n">${i + 1}</b>
-            <input class="input stg-l" list="dl-programs" value="${esc(x.label)}" placeholder="1200 / ДЕТОКС / 1 этап">
-            <input class="input stg-d" type="number" min="1" max="400" value="${x.days}"><span class="muted">дн.</span>
-            <button type="button" class="btn btn-icon btn-sm btn-red" data-m="stgDel" data-i="${i}" title="Убрать этап">✕</button></div>`).join('')}
-            <div class="row"><button type="button" class="btn btn-sm" data-m="stgAdd">+ Этап</button>
-            ${tpl ? '<button type="button" class="btn btn-sm" data-m="stgReset">Как в шаблоне</button>' : ''}
-            <button type="button" class="btn btn-sm" data-m="stgOff">Без этапов</button></div></div>`;
+        const prog = root.querySelector('[name="program"]').value.trim(), bad = stages.filter(x => !isProgramName(x.label) && !comboOf(prog));
+        box.innerHTML = `<span>Этапы заказа</span><div class="row" style="gap:6px;flex-wrap:wrap">${stages.map((x, i) => `<span class="tag">${i + 1}. ${esc(isProgramName(x.label) ? progLabel(x.label) : x.label)} · ${x.days} дн.</span>`).join(' ')}
+          <button type="button" class="btn btn-sm" data-m="stgEdit">✎ Изменить этапы</button><button type="button" class="btn btn-sm" data-m="stgOff">Без этапов</button></div>
+          ${bad.length ? `<div class="warn mt small">«${esc(bad[0].label)}» — не программа: кухня увидит «${esc(prog)} · ${esc(bad[0].label)}». Нажмите «Без этапов» или «✎ Изменить этапы».</div>` : ''}`;
         daysInp.value = stagesTotal(cleanStages(stages));
         daysInp.readOnly = true;
       };
@@ -2037,11 +2029,15 @@ function openOrderForm({ newClient = false, clientId = null, order = null, prefi
         }
         if (m && m.startsWith('stg')) {
           syncStages();
-          if (m === 'stgOn') stages = [{ label: '1 этап', days: parseInt(root.querySelector('[name="days"]').value, 10) || 7 }];
-          else if (m === 'stgOff') stages = null;
-          else if (m === 'stgAdd') stages.push({ label: `${stages.length + 1} этап`, days: 7 });
-          else if (m === 'stgDel') { stages.splice(+b.dataset.i, 1); if (!stages.length) stages = null; }
-          else if (m === 'stgReset') stages = comboOf(root.querySelector('[name="program"]').value)?.stages || stages;
+          if (m === 'stgOff') stages = null;
+          else if (m === 'stgEdit') {
+            const prog = canonProgram(normProg(root.querySelector('[name="program"]').value.trim()));
+            const days = parseInt(root.querySelector('[name="days"]').value, 10) || 0;
+            openStagesEditor({ stages: stages || (isProgramName(prog) ? [{ label: prog, days: days || 7 }] : []), program: prog,
+              calcFor: n => { const x = read(); return x.start ? computeCalc({ ...(order || {}), ...x, stages: null, days: n, id: '__tmp' }) : null; },
+              onSave: st => { stages = st; renderStages(); preview(); } });
+            return;
+          }
           renderStages();
           preview();
           return;
@@ -2081,7 +2077,7 @@ function openOrderForm({ newClient = false, clientId = null, order = null, prefi
           const cook = cookWd(WD_PRESETS[+b.dataset.i][1], 'утро'), w = wdView === 'cook' ? cook : delWd(cook, timeNow());
           $$('.wdb', root).forEach((x, i) => x.classList.toggle('on', !!w[i]));
           preview();
-        } else if (b.dataset.m === 'days') { root.querySelector('[name="days"]').value = b.dataset.n; preview(); }
+        } else if (b.dataset.m === 'days') { if (stages) { toast('Дни считаются по этапам — «✎ Изменить этапы»', 'bad'); return; } root.querySelector('[name="days"]').value = b.dataset.n; preview(); }
       });
       if (newClient) {
         const ph = root.querySelector('[name="phone"]');
@@ -6883,44 +6879,86 @@ function adminCombosCard() {
       <button class="btn btn-green btn-sm" data-act="comboNew">+ Создать</button></div></div>
     </div></div>`;
 }
-// «Сменить программу» у действующего заказа: доставки до даты остаются на прежней программе, с даты — новая.
-// Записывается этапами заказа (как «горки»): кухня, фасовка и бирки берут программу дня; дни и дата окончания не меняются
+// «Сменить программу» у действующего заказа: доставки до даты остаются на прежней программе, с даты (по дату) — новая.
+// Записывается этапами заказа (как «горки»): кухня, фасовка и бирки берут программу дня; дни и дата окончания не меняются.
+// У программ с этапами (Sirtfood и т.п.) название заказа остаётся, меняются только этапы на эти дни
+const isComboOrder = o => !!comboOf(o.program) || !!(o.stages && !o.stages.every(x => isProgramName(x.label)));
+function stagesBase(o) {
+  if (o.stages && o.stages.length) return o.stages.map(x => ({ ...x }));
+  const tpl = comboOf(o.program);
+  if (!tpl) return [{ label: o.program, days: o.days }];
+  // старый заказ без своих этапов — берём шаблон, подгоняя под дни заказа
+  const r = []; let left = o.days;
+  for (const x of tpl.stages) { if (left <= 0) break; const d = Math.min(x.days, left); r.push({ label: x.label, days: d }); left -= d; }
+  if (left > 0 && r.length) r[r.length - 1].days += left;
+  return r.length ? r : [{ label: o.program, days: o.days }];
+}
+// этапы после замены доставок n+1..m на prog
+function stagesWith(o, prog, n, m) {
+  const base = stagesBase(o);
+  const part = (a, b) => { const r = []; let p = 0; for (const x of base) { const lo = Math.max(a, p), hi = Math.min(b, p + x.days); if (hi > lo) r.push({ label: x.label, days: hi - lo }); p += x.days; } return r; };
+  return [...part(0, n), { label: prog, days: m - n }, ...part(m, o.days)]
+    .reduce((a, x) => { const p = a[a.length - 1]; if (p && p.label.toLowerCase() === x.label.toLowerCase()) p.days += x.days; else a.push({ ...x }); return a; }, []);
+}
+// план этапов с датами доставок: «1200 · 5 дн. 01.12–05.12»
+function stagesPlan(st, k, hi = null) {
+  let p = 0;
+  return st.map(x => {
+    const a = k.list[p], b = k.list[p + x.days - 1], on = hi && p < hi[1] && p + x.days > hi[0];
+    p += x.days;
+    return `<span class="tag ${on ? 'first' : ''}">${esc(isProgramName(x.label) ? progLabel(x.label) : x.label)} · ${x.days} дн.${a !== undefined ? ` ${fmtS(a)}–${b !== undefined ? fmtS(b) : '…'}` : ''}</span>`;
+  }).join(' ');
+}
 function openChangeProgram(o) {
   if (!o) return;
-  const cl = CLIENTS.get(o.clientId);
-  if (comboOf(o.program) || (o.stages && !o.stages.every(x => isProgramName(x.label)))) {
-    toast('Это программа с этапами — программу меняйте через «✎ Изменить»', 'bad', 6000);
-    return;
-  }
+  const cl = CLIENTS.get(o.clientId), combo = isComboOrder(o);
   const k = calc(o);
   const progs = db.lists.programs.filter(p => !comboOf(p)).sort(progCmp);
   const st = { prog: '', d: Math.max(TODAY + 1, k.start), to: null }; // по умолчанию — с завтрашней доставки и до конца заказа
   const done = () => countLE(k.list, st.d - 1);
   const was = () => stageAt(o, done() + 1)?.label || o.program;
+  const cur = stagesBase(o);
   const info = () => {
     const n = done(), next = k.list.find(x => x >= st.d), m = st.to === null ? o.days : Math.min(o.days, countLE(k.list, st.to));
     if (n >= o.days || next === undefined) return `<div class="warn">С ${fmt(st.d)} доставок по заказу не осталось — менять нечего, оформите продление.</div>`;
     if (m <= n) return `<div class="warn">С ${fmt(st.d)} по ${fmt(st.to)} доставок нет — выберите другие даты.</div>`;
     const last = k.list[m - 1];
-    return `<div class="preview">Доставки ${n + 1}–${m} (с ${fmt(next)} по ${fmt(last)}) — <b>${esc(st.prog ? progLabel(st.prog) : '…')}</b>${n ? `, первые ${n} остаются <b>${esc(progLabel(was()))}</b>` : ''}${m < o.days ? `, доставки ${m + 1}–${o.days} — снова как было` : ''}.
-      Количество дней и дата окончания не меняются${n || m < o.days ? '' : ' — меняется программа всего заказа'}. Заморозят — период программы сдвинется вместе с доставками.</div>`;
+    return `<div class="preview">Доставки ${n + 1}–${m} (с ${fmt(next)} по ${last !== undefined ? fmt(last) : '…'}) — <b>${esc(st.prog ? progLabel(st.prog) : '…')}</b>${n ? `, первые ${n} — как было` : ''}${m < o.days ? `, доставки ${m + 1}–${o.days} — снова как было` : ''}.
+      Количество дней и дата окончания не меняются. Заморозят — период программы сдвинется вместе с доставками.
+      ${st.prog ? `<div class="mt"><b>Станет:</b> ${stagesPlan(stagesWith(o, st.prog, n, m), k, [n, m])}</div>` : ''}</div>`;
   };
   openModal({
     title: `Сменить программу — ${cl?.name || ''}`,
-    body: `<div class="muted" style="margin-bottom:10px">Сейчас: <b>${esc(progLabel(was()))}</b>, ${fmt(k.start)} — ${fmt(k.end)}, доставлено ${deliveredTo(k, TODAY)} из ${o.days}</div>
+    body: `<div class="muted" style="margin-bottom:6px">Сейчас: <b>${esc(progLabel(o.program))}</b>, ${fmt(k.start)} — ${fmt(k.end)}, доставлено ${deliveredTo(k, TODAY)} из ${o.days}</div>
+      ${cur.length > 1 || combo ? `<div style="margin-bottom:10px"><b>Было:</b> ${stagesPlan(cur, k)}</div>` : ''}
       <div class="form">
         <label class="field"><span>Новая программа</span><select class="input" data-m="prog"><option value="">— выберите —</option>
-          ${progs.filter(p => p.toLowerCase() !== String(was()).toLowerCase()).map(p => `<option value="${esc(p)}">${esc(progLabel(p))}</option>`).join('')}</select></label>
+          ${progs.map(p => `<option value="${esc(p)}">${esc(progLabel(p))}</option>`).join('')}</select></label>
         <label class="field"><span>С даты</span><input class="input" type="date" data-m="from" value="${isoOf(st.d)}" min="${isoOf(k.start)}"></label>
         <label class="field"><span>По дату (пусто — до конца заказа)</span><input class="input" type="date" data-m="to" min="${isoOf(k.start)}"></label>
+        <div class="field full"><button type="button" class="btn btn-sm" data-q="stages" title="Все этапы заказа разом: чередование программ">⇄ Этапы заказа…</button></div>
+        <div class="field"><span>Быстро</span><div class="row" style="gap:6px"><button type="button" class="btn btn-sm" data-q="1">1 доставка</button>
+          <button type="button" class="btn btn-sm" data-q="7">7 доставок</button><button type="button" class="btn btn-sm" data-q="stage">До конца этапа</button><button type="button" class="btn btn-sm" data-q="0">До конца заказа</button></div></div>
       </div>
       <div id="cpInfo" class="mt">${info()}</div>`,
     foot: `<button class="btn" data-act="closeModal">Отмена</button><button class="btn btn-green" data-m="ok">Сменить</button>`,
     onMount(root) {
-      const upd = () => { $('#cpInfo', root).innerHTML = info(); };
+      const toIn = $('[data-m="to"]', root);
+      const upd = () => { $('#cpInfo', root).innerHTML = info(); toIn.value = st.to === null ? '' : isoOf(st.to); };
       $('[data-m="prog"]', root).addEventListener('change', e => { st.prog = e.target.value; upd(); });
       $('[data-m="from"]', root).addEventListener('change', e => { const v = dn(e.target.value); if (Number.isFinite(v)) st.d = Math.max(v, k.start); upd(); });
-      $('[data-m="to"]', root).addEventListener('change', e => { const v = e.target.value ? dn(e.target.value) : null; st.to = Number.isFinite(v) ? v : null; upd(); });
+      toIn.addEventListener('change', e => { const v = e.target.value ? dn(e.target.value) : null; st.to = Number.isFinite(v) ? v : null; upd(); });
+      root.addEventListener('click', e => {
+        const q = e.target.closest('[data-q]')?.dataset.q;
+        if (q === undefined) return;
+        if (q === 'stages') { closeModal(); openOrderStages(o); return; }
+        const n = done();
+        let m = o.days;
+        if (q === 'stage') { let acc = 0; for (const x of cur) { acc += x.days; if (acc > n) { m = acc; break; } } }
+        else if (+q) m = Math.min(o.days, n + +q);
+        st.to = m >= o.days ? null : k.list[m - 1] ?? null;
+        upd();
+      });
       $('[data-m="ok"]', root).addEventListener('click', () => {
         if (!st.prog) { toast('Выберите новую программу', 'bad'); return; }
         const err = changeProgramFrom(o, st.prog, st.d, st.to);
@@ -6932,20 +6970,112 @@ function openChangeProgram(o) {
     },
   });
 }
+// «Этапы заказа» прямо у действующего заказа: всего дней столько же, доставленные этапы не трогаем
+function openOrderStages(o) {
+  const cl = CLIENTS.get(o.clientId), k = calc(o), done = deliveredTo(k, TODAY);
+  openStagesEditor({ stages: stagesBase(o), program: o.program, fixed: o.days, done, calcFor: n => computeCalc({ ...o, stages: null, days: n }),
+    onSave: st => {
+      const keep = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      const cut = s => { const r = []; let left = done; for (const x of s) { if (left <= 0) break; r.push({ label: x.label.toLowerCase(), days: Math.min(x.days, left) }); left -= x.days; } return r; };
+      if (!keep(cut(st), cut(stagesBase(o)))) { toast(`Первые ${done} доставок уже ушли — их программу не меняем`, 'bad', 6000); return false; }
+      const was = stagesText(stagesBase(o));
+      if (!comboOf(o.program) && st.length === 1 && isProgramName(st[0].label)) { o.program = canonProgram(st[0].label); delete o.stages; } else o.stages = st;
+      touch(o);
+      addToLists({ program: st.filter(x => isProgramName(x.label)).map(x => x.label)[0] || o.program });
+      audit(`Этапы заказа ${cl?.name || ''}: ${was} → ${stagesText(st)}`, { kind: 'order', cid: o.clientId });
+      commit(`Этапы заказа: ${cl?.name || ''} — ${stagesText(st)}`, 'order');
+      toast('Этапы сохранены', 'ok');
+      return true;
+    } });
+}
+// Окно «Этапы заказа»: чередование программ (7 × 1200 → 3 × ДЕТОКС → 7 × 900). fixed — всего дней должно остаться столько же.
+// onSave(stages) — вернул false: окно не закрываем
+function openStagesEditor({ stages, program, fixed = 0, done = 0, calcFor = null, onSave }) {
+  const combo = comboOf(program);
+  let st = (stages || []).map(x => ({ ...x }));
+  const okLabel = l => isProgramName(l) || (combo && combo.stages.some(x => x.label.toLowerCase() === String(l).toLowerCase()));
+  const progs = db.lists.programs.filter(p => !comboOf(p)).sort(progCmp);
+  const labels = uniq([...(combo ? combo.stages.map(x => x.label) : []), ...progs]);
+  const opt = sel => `${okLabel(sel) || !sel ? '' : `<option value="${esc(sel)}" selected>${esc(sel)} (не программа)</option>`}${labels.map(p => `<option value="${esc(p)}" ${p.toLowerCase() === String(sel).toLowerCase() ? 'selected' : ''}>${esc(isProgramName(p) ? progLabel(p) : p)}</option>`).join('')}`;
+  openModal({
+    title: 'Этапы заказа',
+    body: `<div class="muted small" style="margin-bottom:8px">Программы идут по очереди: каждый этап — сколько доставок подряд. Кухня, фасовка и бирки в каждый день берут программу этапа.
+      Заморозки и выходные сдвигают этапы вместе с доставками.${fixed ? ` Всего должно остаться <b>${fixed}</b> дн. (дни меняйте кнопкой «± Дни»).` : ''}${done ? ` Уже доставлено ${done} — их не трогаем.` : ''}</div>
+      <div id="seRows"></div>
+      <div class="row mt" style="gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-sm" data-m="add">+ Этап</button>
+        ${combo ? '<button type="button" class="btn btn-sm" data-m="tpl">Как в шаблоне</button>' : ''}</div>
+      <div class="card mt" style="padding:10px"><b>Чередовать</b> <span class="muted small">— заполнить этапы по кругу</span>
+        <div class="row mt" style="gap:6px;flex-wrap:wrap"><select class="input" name="a" style="width:auto">${opt(st[0]?.label || program)}</select><input class="input" type="number" name="an" value="2" min="1" style="width:70px"> дн. →
+          <select class="input" name="b" style="width:auto">${opt(st[1]?.label || '')}</select><input class="input" type="number" name="bn" value="1" min="1" style="width:70px"> дн.,
+          всего <input class="input" type="number" name="tot" value="${fixed || stagesTotal(st) || 21}" min="1" style="width:80px" ${fixed ? 'disabled' : ''}> дн.
+          <button type="button" class="btn btn-sm" data-m="alt">Заполнить</button></div></div>
+      <div id="seInfo" class="mt"></div>`,
+    foot: '<button class="btn" data-act="closeModal">Отмена</button><button class="btn btn-green" data-m="save">Сохранить</button>',
+    onMount(root) {
+      const sync = () => { st = $$('.se-row', root).map(r => ({ label: $('select', r).value, days: parseInt($('input', r).value, 10) || 0 })); };
+      const draw = () => {
+        $('#seRows', root).innerHTML = st.map((x, i) => `<div class="stg-row se-row"><b class="stg-n">${i + 1}</b>
+          <select class="input stg-l">${opt(x.label)}</select>
+          <input class="input stg-d" type="number" min="1" max="400" value="${x.days}"><span class="muted">дн.</span>
+          <button type="button" class="btn btn-icon btn-sm" data-m="up" data-i="${i}" title="Выше" ${i ? '' : 'disabled'}>↑</button>
+          <button type="button" class="btn btn-icon btn-sm btn-red" data-m="del" data-i="${i}" title="Убрать этап">✕</button></div>`).join('') || '<div class="muted small">Этапов нет — нажмите «+ Этап» или «Чередовать»</div>';
+        info();
+      };
+      const info = () => {
+        const c = cleanStages(st), tot = stagesTotal(c), k = calcFor && tot ? calcFor(tot) : null;
+        let p = 0;
+        const plan = k ? c.map(x => { const a = k.list[p], b = k.list[p + x.days - 1]; p += x.days; return `<span class="tag">${esc(isProgramName(x.label) ? progLabel(x.label) : x.label)} · ${x.days} дн.${a !== undefined ? ` ${fmtS(a)}–${b !== undefined ? fmtS(b) : '…'}` : ''}</span>`; }).join(' ') : '';
+        const bad = fixed && tot !== fixed;
+        $('#seInfo', root).innerHTML = `<div class="${bad ? 'warn' : 'preview'}">Всего: <b>${tot}</b> дн.${fixed ? ` из ${fixed}${bad ? ` — ${tot < fixed ? 'не хватает ' + (fixed - tot) : 'лишних ' + (tot - fixed)}` : ''}` : ''}${k && k.list.length ? `, окончание ${fmt(k.end)}` : ''}${plan ? `<div class="mt">${plan}</div>` : ''}</div>`;
+      };
+      root.addEventListener('input', () => { sync(); info(); });
+      root.addEventListener('change', () => { sync(); info(); });
+      root.addEventListener('click', e => {
+        const b = e.target.closest('[data-m]');
+        if (!b) return;
+        const m = b.dataset.m, i = +b.dataset.i;
+        sync();
+        if (m === 'add') { const left = fixed ? Math.max(1, fixed - stagesTotal(st)) : 7; st.push({ label: st[st.length - 1]?.label || program, days: left }); }
+        else if (m === 'del') st.splice(i, 1);
+        else if (m === 'up') [st[i - 1], st[i]] = [st[i], st[i - 1]];
+        else if (m === 'tpl') st = combo.stages.map(x => ({ ...x }));
+        else if (m === 'alt') {
+          const v = n => root.querySelector(`[name="${n}"]`).value, A = v('a'), B = v('b'), an = Math.max(1, +v('an') || 1), bn = Math.max(1, +v('bn') || 1);
+          let left = fixed || Math.max(1, +v('tot') || 1);
+          if (fixed && done) { // доставленное оставляем как было
+            const keep = []; let d = done;
+            for (const x of st) { if (d <= 0) break; keep.push({ label: x.label, days: Math.min(x.days, d) }); d -= x.days; }
+            st = keep; left -= done;
+          } else st = [];
+          for (let t = 0; left > 0; t++) { const n = Math.min(left, t % 2 ? bn : an); st.push({ label: t % 2 ? B : A, days: n }); left -= n; }
+        } else if (m === 'save') {
+          const c = cleanStages(st).reduce((a, x) => { const p = a[a.length - 1]; if (p && p.label.toLowerCase() === x.label.toLowerCase()) p.days += x.days; else a.push({ ...x }); return a; }, []);
+          if (!c.length) { toast('Добавьте хотя бы один этап', 'bad'); return; }
+          if (c.some(x => !okLabel(x.label))) { toast('В каждом этапе выберите программу', 'bad'); return; }
+          if (fixed && stagesTotal(c) !== fixed) { toast(`Всего должно быть ${fixed} дн., сейчас ${stagesTotal(c)}`, 'bad'); return; }
+          closeModal();
+          if (onSave(c) === false) openStagesEditor({ stages: c, program, fixed, done, calcFor, onSave });
+          return;
+        } else return;
+        draw();
+      });
+      draw();
+    },
+  });
+}
 // смена программы с даты d (по дату to включительно, null — до конца заказа; без сохранения); возвращает текст ошибки или ''
 function changeProgramFrom(o, prog, d, to = null) {
-  if (comboOf(o.program) || (o.stages && !o.stages.every(x => isProgramName(x.label)))) return 'Это программа с этапами — меняйте через «✎ Изменить»';
   const k = calc(o), n = countLE(k.list, d - 1), m = to === null ? o.days : Math.min(o.days, countLE(k.list, to));
   if (n >= o.days || !k.list.some(x => x >= d)) return 'С этой даты доставок по заказу не осталось';
   if (m <= n) return 'В эти даты доставок нет';
-  const old = stageAt(o, n + 1)?.label || o.program;
-  // доставки 1..n и m+1..days — как было (с прежними этапами), n+1..m — новая программа
-  const base = o.stages && o.stages.length ? o.stages : [{ label: o.program, days: o.days }];
-  const part = (a, b) => { const r = []; let p = 0; for (const x of base) { const lo = Math.max(a, p), hi = Math.min(b, p + x.days); if (hi > lo) r.push({ label: x.label, days: hi - lo }); p += x.days; } return r; };
-  const stages = [...part(0, n), { label: prog, days: m - n }, ...part(m, o.days)];
-  const merged = stages.reduce((a, x) => { const p = a[a.length - 1]; if (p && p.label.toLowerCase() === x.label.toLowerCase()) p.days += x.days; else a.push({ ...x }); return a; }, []);
-  if (m === o.days) o.program = prog;
-  if (merged.length > 1) o.stages = merged; else delete o.stages;
+  const combo = isComboOrder(o), old = stageAt(o, n + 1)?.label || (comboOf(o.program) ? stagesBase(o)[0].label : o.program);
+  const merged = stagesWith(o, prog, n, m);
+  if (JSON.stringify(merged) === JSON.stringify(stagesBase(o))) return 'В эти дни уже эта программа — ничего не меняется';
+  if (combo) o.stages = merged; // название программы с этапами остаётся — без этапов кухня взяла бы шаблон
+  else {
+    if (m === o.days) o.program = prog;
+    if (merged.length > 1) o.stages = merged; else delete o.stages;
+  }
   o.progCh = { at: localIso(), from: old };
   touch(o);
   addToLists({ program: prog });
