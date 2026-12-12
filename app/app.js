@@ -2851,7 +2851,7 @@ function openFreeze(o, mode = 'range', opt = {}) {
           const past = nf.filter(f => dn(f.from) < TODAY && !o.freezes.some(g => g.from === f.from && g.to === f.to));
           const endWas = calc(o).end;
           const isIndef = f => dn(f.to) - dn(f.from) > 730, oldIndef = normFreezes(o.freezes).find(isIndef);
-          const oldO = { ...o };
+          const oldO = { ...o }, added = nf.filter(f => dn(f.to) >= TODAY && !normFreezes(o.freezes).some(g => g.from === f.from && g.to === f.to));
           if (oldIndef && !nf.some(f => isIndef(f) && f.from === oldIndef.from)) unfreezeCourier(o, Math.max(TODAY + 1, dn((nf.find(f => f.from === oldIndef.from) || { to: isoOf(TODAY) }).to) + 1));
           o.freezes = nf;
           o.skips = st.skips.slice().sort();
@@ -2880,9 +2880,56 @@ function openFreeze(o, mode = 'range', opt = {}) {
           commit(shChanged || cdChanged ? `Смены доставки изменены: ${cl?.name || ''} (${shiftRulesText(o) || 'как в заказе'}${cdText}), окончание ${fmt(computeCalc(o).end)}`
             : `Заморозки изменены: ${cl?.name || ''} (${desc}), окончание ${fmt(computeCalc(o).end)}`);
           toast('Сохранено. Дата окончания: ' + fmt(calc(o).end), 'ok', 5000);
+          askOtherOrders(o, endWas, added);
           return;
         }
         draw(root);
+      });
+    },
+  });
+}
+
+// После заморозки или «± Дни»: следующие заказы клиента сдвигаем вслед за новым окончанием (иначе в один день готовят 2 пакета
+// двух заказов), а другие действующие заказы по желанию замораживаем так же. Нечего предложить — сразу next()
+function askOtherOrders(o, endWas, added, next = () => {}) {
+  const cl = CLIENTS.get(o.clientId), k = computeCalc(o), endNow = k.end, delta = endNow - endWas;
+  const others = (BY_CLIENT.get(o.clientId) || []).filter(x => x !== o && !x.stopped);
+  // заморожен на неопр. срок — окончание неизвестно, следующие не двигаем
+  const later = delta && k.indefFrom === undefined ? others.filter(x => dn(x.start) > endWas && dn(x.start) > TODAY && dn(x.start) + delta > TODAY && x.dayMode !== 'custom' && !openDate(x)) : [];
+  const inFz = d => added.some(f => d >= dn(f.from) && d <= dn(f.to));
+  const conc = added.length ? others.filter(x => !later.includes(x) && calc(x).list.some(d => d >= TODAY && inFz(d))) : [];
+  if (!later.length && !conc.length) return next();
+  const lbl = x => `${progLabel(x.program)} · ${fmtS(calc(x).start)}–${fmtS(calc(x).end)} · ${x.days} дн.`;
+  const fzText = added.map(f => (dn(f.to) - dn(f.from) > 730 ? `с ${fmtS(dn(f.from))} на неопр. срок` : `${fmtS(dn(f.from))}–${fmtS(dn(f.to))}`)).join(', ');
+  openModal({
+    title: 'Другие заказы — ' + (cl?.name || ''),
+    body: `${later.length ? `<p>Окончание заказа «${esc(progLabel(o.program))}» сдвинулось: ${fmt(endWas)} → <b>${fmt(endNow)}</b>. Сдвинуть следующие заказы?</p>
+      ${later.map(x => { const s = dn(x.start), hit = endNow >= s;
+        return `<label style="display:block;margin:4px 0"><input type="checkbox" data-sh="${esc(x.id)}" ${hit || s - endWas <= 3 ? 'checked' : ''}>
+          ${esc(lbl(x))}: старт ${fmtS(s)} → <b>${fmtS(s + delta)}</b>${hit ? ' <b style="color:#b3261e">— иначе в один день 2 пакета</b>' : ''}</label>`; }).join('')}` : ''}
+      ${conc.length ? `<p class="mt">Заморозить так же другие заказы клиента (${esc(fzText)})?</p>
+      ${conc.map(x => `<label style="display:block;margin:4px 0"><input type="checkbox" data-fz="${esc(x.id)}"> ${esc(lbl(x))}</label>`).join('')}` : ''}`,
+    foot: '<button class="btn" data-m="no">Не менять</button><button class="btn btn-green" data-m="ok">Применить</button>',
+    onMount(root) {
+      $('[data-m="no"]', root).addEventListener('click', () => { closeModal(); next(); });
+      $('[data-m="ok"]', root).addEventListener('click', () => {
+        const done = [];
+        for (const x of later) if (root.querySelector(`[data-sh="${x.id}"]`).checked) {
+          const s = dn(x.start);
+          x.start = isoOf(s + delta); touch(x);
+          done.push(`${progLabel(x.program)}: старт ${fmtS(s)} → ${fmtS(s + delta)}`);
+        }
+        for (const x of conc) if (root.querySelector(`[data-fz="${x.id}"]`).checked) {
+          x.freezes = normFreezes([...(x.freezes || []), ...added]); touch(x);
+          done.push(`${progLabel(x.program)}: заморозка ${fzText}`);
+        }
+        closeModal();
+        if (done.length) {
+          audit(`Другие заказы ${cl?.name || ''}: ${done.join('; ')}`, { kind: 'freeze', cid: o.clientId });
+          commit(`${cl?.name || ''}: ${done.join('; ')}`);
+          toast('Другие заказы изменены', 'ok');
+        }
+        next();
       });
     },
   });
@@ -4490,13 +4537,13 @@ function openAddDays(o0) {
         const x = o(), k = n(), was = x.days;
         if (!k) { toast('Укажите, сколько дней', 'bad'); return; }
         if (was + k < 1) { toast('Меньше 1 дня нельзя', 'bad'); return; }
-        const active = orderState(x, TODAY) !== 'done';
+        const active = orderState(x, TODAY) !== 'done', endWas = calc(x).end;
         x.days += k; touch(x);
         audit(`Заказ ${cl.name}: дней ${was} → ${x.days} (${k > 0 ? '+' : ''}${k}), кнопка «Дни»${active ? ' — заказ действующий' : ''}`,
           { kind: k > 0 ? 'days+' : 'days-', cid: cl.id, days: k, sev: k > 0 && active ? 'warn' : 'info' });
         closeModal();
         commit(`${cl.name}: дней ${was} → ${x.days}`);
-        if (k > 0) askFine(x, k);
+        askOtherOrders(x, endWas, [], k > 0 ? () => askFine(x, k) : undefined);
       });
       prev();
     },
@@ -6847,14 +6894,16 @@ function openChangeProgram(o) {
   }
   const k = calc(o);
   const progs = db.lists.programs.filter(p => !comboOf(p)).sort(progCmp);
-  const st = { prog: '', d: Math.max(TODAY + 1, k.start) }; // по умолчанию — с завтрашней доставки
+  const st = { prog: '', d: Math.max(TODAY + 1, k.start), to: null }; // по умолчанию — с завтрашней доставки и до конца заказа
   const done = () => countLE(k.list, st.d - 1);
   const was = () => stageAt(o, done() + 1)?.label || o.program;
   const info = () => {
-    const n = done(), next = k.list.find(x => x >= st.d);
+    const n = done(), next = k.list.find(x => x >= st.d), m = st.to === null ? o.days : Math.min(o.days, countLE(k.list, st.to));
     if (n >= o.days || next === undefined) return `<div class="warn">С ${fmt(st.d)} доставок по заказу не осталось — менять нечего, оформите продление.</div>`;
-    return `<div class="preview">Доставки ${n + 1}–${o.days} (с ${fmt(next)} по ${fmt(k.end)}) — <b>${esc(st.prog ? progLabel(st.prog) : '…')}</b>${n ? `, первые ${n} остаются <b>${esc(progLabel(was()))}</b>` : ''}.
-      Количество дней и дата окончания не меняются${n ? '' : ' — меняется программа всего заказа'}.</div>`;
+    if (m <= n) return `<div class="warn">С ${fmt(st.d)} по ${fmt(st.to)} доставок нет — выберите другие даты.</div>`;
+    const last = k.list[m - 1];
+    return `<div class="preview">Доставки ${n + 1}–${m} (с ${fmt(next)} по ${fmt(last)}) — <b>${esc(st.prog ? progLabel(st.prog) : '…')}</b>${n ? `, первые ${n} остаются <b>${esc(progLabel(was()))}</b>` : ''}${m < o.days ? `, доставки ${m + 1}–${o.days} — снова как было` : ''}.
+      Количество дней и дата окончания не меняются${n || m < o.days ? '' : ' — меняется программа всего заказа'}. Заморозят — период программы сдвинется вместе с доставками.</div>`;
   };
   openModal({
     title: `Сменить программу — ${cl?.name || ''}`,
@@ -6863,6 +6912,7 @@ function openChangeProgram(o) {
         <label class="field"><span>Новая программа</span><select class="input" data-m="prog"><option value="">— выберите —</option>
           ${progs.filter(p => p.toLowerCase() !== String(was()).toLowerCase()).map(p => `<option value="${esc(p)}">${esc(progLabel(p))}</option>`).join('')}</select></label>
         <label class="field"><span>С даты</span><input class="input" type="date" data-m="from" value="${isoOf(st.d)}" min="${isoOf(k.start)}"></label>
+        <label class="field"><span>По дату (пусто — до конца заказа)</span><input class="input" type="date" data-m="to" min="${isoOf(k.start)}"></label>
       </div>
       <div id="cpInfo" class="mt">${info()}</div>`,
     foot: `<button class="btn" data-act="closeModal">Отмена</button><button class="btn btn-green" data-m="ok">Сменить</button>`,
@@ -6870,36 +6920,36 @@ function openChangeProgram(o) {
       const upd = () => { $('#cpInfo', root).innerHTML = info(); };
       $('[data-m="prog"]', root).addEventListener('change', e => { st.prog = e.target.value; upd(); });
       $('[data-m="from"]', root).addEventListener('change', e => { const v = dn(e.target.value); if (Number.isFinite(v)) st.d = Math.max(v, k.start); upd(); });
+      $('[data-m="to"]', root).addEventListener('change', e => { const v = e.target.value ? dn(e.target.value) : null; st.to = Number.isFinite(v) ? v : null; upd(); });
       $('[data-m="ok"]', root).addEventListener('click', () => {
         if (!st.prog) { toast('Выберите новую программу', 'bad'); return; }
-        const err = changeProgramFrom(o, st.prog, st.d);
+        const err = changeProgramFrom(o, st.prog, st.d, st.to);
         if (err) { toast(err, 'bad'); return; }
         closeModal();
-        commit(`Смена программы: ${cl?.name || ''}, ${progLabel(o.progCh.from)} → ${progLabel(st.prog)} с ${fmt(st.d)}`, 'order');
+        commit(`Смена программы: ${cl?.name || ''}, ${progLabel(o.progCh.from)} → ${progLabel(st.prog)} с ${fmt(st.d)}${st.to !== null ? ' по ' + fmt(st.to) : ''}`, 'order');
         toast('Программа изменена', 'ok');
       });
     },
   });
 }
-// смена программы с даты d (без сохранения); возвращает текст ошибки или ''
-function changeProgramFrom(o, prog, d) {
+// смена программы с даты d (по дату to включительно, null — до конца заказа; без сохранения); возвращает текст ошибки или ''
+function changeProgramFrom(o, prog, d, to = null) {
   if (comboOf(o.program) || (o.stages && !o.stages.every(x => isProgramName(x.label)))) return 'Это программа с этапами — меняйте через «✎ Изменить»';
-  const k = calc(o), n = countLE(k.list, d - 1);
+  const k = calc(o), n = countLE(k.list, d - 1), m = to === null ? o.days : Math.min(o.days, countLE(k.list, to));
   if (n >= o.days || !k.list.some(x => x >= d)) return 'С этой даты доставок по заказу не осталось';
+  if (m <= n) return 'В эти даты доставок нет';
   const old = stageAt(o, n + 1)?.label || o.program;
-  // первые n доставок — как было (с прежними этапами), остальные — новая программа
+  // доставки 1..n и m+1..days — как было (с прежними этапами), n+1..m — новая программа
   const base = o.stages && o.stages.length ? o.stages : [{ label: o.program, days: o.days }];
-  const stages = [];
-  let left = n;
-  for (const x of base) { if (left <= 0) break; stages.push({ label: x.label, days: Math.min(x.days, left) }); left -= x.days; }
-  stages.push({ label: prog, days: o.days - n });
+  const part = (a, b) => { const r = []; let p = 0; for (const x of base) { const lo = Math.max(a, p), hi = Math.min(b, p + x.days); if (hi > lo) r.push({ label: x.label, days: hi - lo }); p += x.days; } return r; };
+  const stages = [...part(0, n), { label: prog, days: m - n }, ...part(m, o.days)];
   const merged = stages.reduce((a, x) => { const p = a[a.length - 1]; if (p && p.label.toLowerCase() === x.label.toLowerCase()) p.days += x.days; else a.push({ ...x }); return a; }, []);
-  o.program = prog;
+  if (m === o.days) o.program = prog;
   if (merged.length > 1) o.stages = merged; else delete o.stages;
   o.progCh = { at: localIso(), from: old };
   touch(o);
   addToLists({ program: prog });
-  audit(`Смена программы: ${CLIENTS.get(o.clientId)?.name || ''} ${progLabel(old)} → ${progLabel(prog)} с ${fmt(d)} (с ${n + 1}-й доставки)`, { kind: 'order', cid: o.clientId });
+  audit(`Смена программы: ${CLIENTS.get(o.clientId)?.name || ''} ${progLabel(old)} → ${progLabel(prog)} с ${fmt(d)}${m < o.days ? ` по ${fmt(k.list[m - 1])} (доставки ${n + 1}–${m})` : ` (с ${n + 1}-й доставки)`}`, { kind: 'order', cid: o.clientId });
   return '';
 }
 
@@ -8653,6 +8703,15 @@ const ACT = {
     commit('Замена курьера удалена');
     openSubs(d.o || '');
   },
+  subDelAll: d => {
+    const ids = new Set(subsShown(d.o ? ORDERS.get(d.o) : null).map(r => r.id));
+    confirmBox('Удалить все замены?', `Будут удалены все замены из списка (${ids.size}). Постоянные курьеры в заказах остаются.`, 'Удалить все', () => {
+      db.settings.courierSubs = subsList().filter(r => !ids.has(r.id));
+      db.settings.courierSubsAt = localIso();
+      commit(`Удалены все замены курьеров (${ids.size})`);
+      openSubs(d.o || '');
+    });
+  },
   addrNew: d => openAddr(CLIENTS.get(d.c), d.k),
   addrEdit: d => openAddrEdit(CLIENTS.get(d.c)),
   holCalNew: () => {
@@ -9666,6 +9725,8 @@ setInterval(() => {
 
 /* ---------------------------------------------------------------- окна: замены курьеров, адреса клиента */
 // preset — из «Доставки»: { ids: заказы выбранных клиентов, dates: [дата] } — сразу «определённые клиенты» на эту доставку
+// замены, которые видны в окне «Замены курьеров» (у заказа — только его)
+const subsShown = o => subsList().filter(r => subLive(r) && (!o || r.oid === o.id || (!r.oid && r.from === (o.courier || ''))));
 function openSubs(oid = '', preset = null) {
   const o = oid ? ORDERS.get(oid) : null, cl = o && CLIENTS.get(o.clientId);
   // по умолчанию — «Отдельные даты» с сегодняшним днём: замена с сегодняшнего вечера (утренняя доставка сегодня уже была)
@@ -9677,7 +9738,7 @@ function openSubs(oid = '', preset = null) {
     for (const c of db.clients) { const i = CINFO.get(c.id), m = i?.cur || i?.next; if (m && (m.courier || '') === from && i.status === 'active') ids.add(m.id); }
     return [...ids].map(id => ORDERS.get(id)).filter(Boolean).sort((a, b) => ruCmp(CLIENTS.get(a.clientId)?.name || '', CLIENTS.get(b.clientId)?.name || ''));
   };
-  const rules = subsList().filter(r => subLive(r) && (!o || r.oid === o.id || (!r.oid && r.from === (o.courier || ''))));
+  const rules = subsShown(o);
   const who = r => (r.oid ? `у клиента ${esc(CLIENTS.get(ORDERS.get(r.oid)?.clientId)?.name || '—')} (вместо ${esc(r.from || 'без курьера')})`
     : `вместо <b>${esc(r.from || 'без курьера')}</b> у всех его клиентов`);
   openModal({
@@ -9686,6 +9747,7 @@ function openSubs(oid = '', preset = null) {
     body: `<div class="muted small" style="margin-bottom:8px">Постоянный курьер в заказе остаётся. В выбранные дни доставку, курьерскую базу, скриншоты и «Мои доставки» получает временный курьер, в «Доставке» у клиента пометка «временный курьер».</div>
       <div class="sub-list">${rules.map(r => `<div class="sub-it"><b>${esc(r.to)}</b> ${who(r)} — ${esc(subText(r))}
         <a data-act="subDel" data-id="${esc(r.id)}" data-o="${esc(oid)}" title="Удалить замену">✕</a></div>`).join('') || '<div class="muted small">Замен нет</div>'}</div>
+      ${rules.length > 1 ? `<div class="row mt"><button type="button" class="btn btn-sm btn-red" data-act="subDelAll" data-o="${esc(oid)}">✕ Удалить все замены (${rules.length})</button></div>` : ''}
       <h3 class="mt">${o ? 'Назначить временного курьера' : 'Новая замена'}</h3>
       <div class="form">
         ${o ? `<label class="field full checks"><label><input type="checkbox" name="only" checked> только этот клиент; без галочки — все клиенты курьера ${esc(o.courier || '—')}</label></label>`
