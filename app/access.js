@@ -91,7 +91,7 @@ const ACT_PERM = {
   mcMeal: 'menu', mcExtraAdd: 'menu', mcExtraDel: 'menu', mcCalc: 'menu', mcRec: 'menu', mcGrams: 'menu',
   aiAllergens: 'packing', alRevert: 'clients.edit',
   holCalNew: 'admin.lists', holCalDel: 'admin.lists', holDayAdd: 'admin.lists', holDayDel: 'admin.lists', holDayEdit: 'admin.lists',
-  courierSubs: 'couriers.assign', subDel: 'couriers.assign', dselSubs: 'couriers.assign', addrKeep: 'clients.address', addrRevert: 'clients.address', addrNew: 'clients.address', addrEdit: 'clients.address', addrDel: 'clients.address', addrApply: 'clients.address', dnKeep: 'couriers.assign', dnNo: 'couriers.assign', dnOk: 'v.delivery',
+  courierSubs: 'couriers.assign', subDel: 'couriers.assign', subDelAll: 'couriers.assign', dselSubs: 'couriers.assign', addrKeep: 'clients.address', addrRevert: 'clients.address', addrNew: 'clients.address', addrEdit: 'clients.address', addrDel: 'clients.address', addrApply: 'clients.address', dnKeep: 'couriers.assign', dnNo: 'couriers.assign', dnOk: 'v.delivery',
   incApply: 'incident', incUndo: 'incident',
   tagQuick: d => (d.k === 'ctags' ? 'couriers' : 'clients.edit'),
   groupAdd: 'admin.lists', groupRename: 'admin.lists', groupDel: 'admin.lists', groupPerson: 'admin.lists', groupPersonEdit: 'admin.lists', groupPersonDel: 'admin.lists',
