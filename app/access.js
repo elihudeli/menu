@@ -38,6 +38,7 @@ const ROLE_BASE = {
   driver: { name: 'Курьер', perms: ['v.mine'] },
   manager: { name: 'Управляющая', perms: ALL_PERMS, pinKey: 'mgrPin' },
   developer: { name: 'Разработчик', perms: ALL_PERMS, pinKey: 'devPin' },
+  hub: { name: 'Хаб печати', perms: [] }, // телефон у принтера: вместо программы — экран хаба (hubStart)
 };
 function roleDefs() {
   const saved = (db && db.settings.roles) || {};
@@ -60,9 +61,9 @@ function can(p) {
 }
 const ALWAYS_VIEWS = ['cloud', 'save', 'handoff'];
 // вкладки, скрытые для всех (ПКМ по вкладке слева; вернуть — «Программа у вас»)
-const NO_HIDE = ['admin', 'manager', 'cloud', 'save', 'handoff'];
+const NO_HIDE = ['hub', 'admin', 'manager', 'cloud', 'save', 'handoff'];
 const hiddenViews = () => ((typeof db !== 'undefined' && db && db.settings && db.settings.hiddenViews) || []).filter(v => !NO_HIDE.includes(v));
-const canView = v => ALWAYS_VIEWS.includes(v) || (!hiddenViews().includes(v) && can('v.' + v));
+const canView = v => ALWAYS_VIEWS.includes(v) || (v === 'hub' ? hubCanSend() : !hiddenViews().includes(v) && can('v.' + v)); // «Хаб» — у всех, кто в облаке
 const firstView = () => ['mine', 'clients', 'delivery', 'packing', 'ending', 'menu', 'stats', 'journal', 'incident', 'finance', 'salary', 'admin'].find(canView) || 'cloud';
 
 // какое право нужно для действия (кнопки data-act) и для поля (data-bind)
@@ -77,7 +78,7 @@ const ACT_PERM = {
   bulkTag: 'clients.edit',
   dselMove: 'couriers.assign', moveCourier: 'couriers.assign', toggleCtag: 'couriers', aiCtags: 'couriers',
   copyCourier: 'couriers.files', courierBase: 'couriers.files', exportDelivery: 'couriers.files',
-  labels: 'packing', exportPacking: 'packing', exportBoth: 'packing',
+  labels: 'packing', exportPacking: 'packing', kitchenList: 'packing', exportBoth: 'packing',
   pdgPng: 'print', printPage: 'print', printPacking: 'print', menuPrint: 'print', menuPrintAll: 'print',
   exportClients: 'files', clientsTemplate: 'files', exportJson: 'files', exportXlsx: 'files', pickFile: 'files', openFolder: 'files',
   backupNow: 'files', restoreBackup: 'files',
@@ -99,7 +100,7 @@ const ACT_PERM = {
   cloudSave: 'cloud', cloudSwitch: 'cloud', cloudForget: 'cloud', cloudForce: 'cloud.force', menuSitePublish: 'cloud', cloudOff: 'cloud', cloudPublish: 'publish',
 };
 // эти действия ничего не меняют в базе — их можно делать, даже когда программа у другого
-const NONMUT = new Set(['mxShift', 'delivNews', 'mxSet', 'rolePreview', 'asExit', 'dselAll', 'addrNewsOk', 'dselClear', 'dcToggle', 'dcAll', 'devicesLoad', 'devBlock', 'devPerms', 'setLang', 'setTheme', 'setZoom', 'theme', 'cloudBackupsLoad', 'cloudBackupNow', 'installerDialog', 'courierLink', 'copyCourier', 'courierBase', 'exportDelivery', 'labels', 'exportPacking', 'exportBoth', 'pdgPng', 'printPage', 'printPacking', 'menuPrint',
+const NONMUT = new Set(['mxShift', 'delivNews', 'mxSet', 'rolePreview', 'asExit', 'dselAll', 'addrNewsOk', 'dselClear', 'dcToggle', 'dcAll', 'devicesLoad', 'devBlock', 'devPerms', 'setLang', 'setTheme', 'setZoom', 'theme', 'cloudBackupsLoad', 'cloudBackupNow', 'installerDialog', 'courierLink', 'copyCourier', 'courierBase', 'exportDelivery', 'labels', 'exportPacking', 'kitchenList', 'exportBoth', 'pdgPng', 'printPage', 'printPacking', 'menuPrint',
   'menuPrintAll', 'menuPdf', 'exportClients', 'clientsTemplate', 'exportJson', 'exportXlsx', 'openFolder', 'backupNow', 'makeInstaller', 'aiEditKey',
   'openMenuFiles', 'cloudSave', 'cloudSwitch', 'cloudForget', 'selfLeave', 'cloudForce', 'cloudOff', 'aiPick', 'gtFmt', 'gtSel', 'mcRec', 'cloudPublish']);
 const BIND_PERM = {
@@ -791,13 +792,13 @@ function opResolve(v) {
 // courierOnly — старший курьер: только ссылка iOS / Сайт версии и только для роли «Курьер»
 function installerDialog(courierOnly = false) {
   const R = roleDefs();
-  const roles = Object.values(R).filter(r => !courierOnly || r.id === 'driver');
+  const roles = Object.values(R).filter(r => r.id !== 'hub' && (!courierOnly || r.id === 'driver'));
   openModal({
     title: courierOnly ? 'Ссылка для курьера (iOS / Сайт версия)' : 'Скачать установщик',
     body: `<div class="form">
       <label class="field" ${courierOnly ? 'hidden' : ''}><span>Для чего</span><select class="input" name="kind">
-        ${courierOnly ? '<option value="ios">iOS / Сайт версия (ссылка)</option>' : '<option value="exe">Компьютер Windows (.exe)</option><option value="apk">Телефон Android (.apk)</option><option value="ios">iOS / Сайт версия (ссылка)</option>'}</select></label>
-      <label class="field"><span>Роль (в установленной программе её не поменять)</span><select class="input" name="role">
+        ${courierOnly ? '<option value="ios">iOS / Сайт версия (ссылка)</option>' : '<option value="exe">Компьютер Windows (.exe)</option><option value="apk">Телефон Android (.apk)</option><option value="ios">iOS / Сайт версия (ссылка)</option><option value="hub">Хаб печати — телефон Android у принтера (.apk)</option>'}</select></label>
+      <label class="field" id="roleBox"><span>Роль (в установленной программе её не поменять)</span><select class="input" name="role">
         ${roles.map(r => `<option value="${esc(r.id)}" ${r.id === (courierOnly ? 'driver' : 'om') ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
       <label class="field" id="opBox"><span>Имя сотрудника (необязательно)</span><input class="input" name="operator" list="dl-managers" placeholder="например Адема"></label>
       <label class="field" id="courBox" hidden><span>Курьер — ссылка привязана к нему, а не к имени: после переименования продолжит работать</span><select class="input" name="cour">
@@ -811,6 +812,9 @@ function installerDialog(courierOnly = false) {
       <div class="muted small mt">С ключами установщик не отдавайте посторонним: в нём доступ к базе клиентов и к ИИ.</div>
       <div class="muted small mt" id="apkNote" hidden>Готовый .apk — роль, имя и выбранные ключи уже внутри. Отправьте его на телефон (Telegram, почта) и откройте —
         Android спросит разрешение на установку из этого источника. Больше ничего настраивать не нужно.</div>
+      <div class="muted small mt" id="hubNote" hidden><b>Хаб печати</b> — телефон, который стоит у принтера и сам печатает то, что пришлют с других устройств
+        (в окне печати галочка «Печатать через хаб»). Облако подключается всегда, базы и ключа ИИ в хабе нет. После установки откройте приложение:
+        оно покажет экран хаба — укажите адрес Wi-Fi принтера и нажмите «Разрешить» у каждого права (батарея, устройства в сети).</div>
       <div class="muted small mt" id="iosNote" hidden>iOS / Сайт версия: программа открывается в браузере (iPhone, iPad, MacBook) по личной ссылке. Ссылка зашифрована PIN-кодом (обязателен, 6–8 цифр):
         отправьте ссылку сотруднику, а PIN скажите отдельно — голосом или другим сообщением. Облако подключается всегда.</div>${datalists()}`,
     foot: '<button class="btn" data-act="closeModal">Отмена</button><button class="btn btn-green" data-m="go">Собрать установщик</button>',
@@ -820,11 +824,16 @@ function installerDialog(courierOnly = false) {
       roleSel.addEventListener('change', roleUi);
       roleUi();
       const kindUi = () => {
-        const ios = kind.value === 'ios';
+        const ios = kind.value === 'ios', hub = kind.value === 'hub';
         $('#apkNote', root).hidden = kind.value !== 'apk';
+        $('#hubNote', root).hidden = !hub;
+        $('#roleBox', root).hidden = hub;
+        $('[name="pin"]', root).closest('.field').hidden = hub;
+        $('.checks', root).hidden = hub;
+        if (hub) { $('#opBox', root).hidden = false; $('#courBox', root).hidden = true; } else roleUi();
         $('#iosNote', root).hidden = !ios;
         $('#pinLbl', root).textContent = ios ? 'PIN-код — обязательно, 6–8 цифр' : 'PIN-код для входа (необязательно, 4–8 цифр)';
-        $('[name="data"]', root).closest('.field').hidden = ios;
+        $('[name="data"]', root).closest('.field').hidden = ios || hub;
         if (courierOnly) $$('.checks label', root).forEach(l => { l.hidden = !l.querySelector('[name="reader"]'); });
         if (courierOnly) { const rd = $('[name="reader"]', root); rd.checked = true; rd.disabled = true; } // старший курьер выдаёт только читателя
       };
@@ -832,6 +841,12 @@ function installerDialog(courierOnly = false) {
       kindUi();
       $('[data-m="go"]', root).addEventListener('click', async () => {
         const v = n => $(`[name="${n}"]`, root);
+        if (kind.value === 'hub') { // хаб: только облако, без базы, ИИ и PIN; ничего в базе не меняет
+          if (!(S.sync || {}).connected) { toast('Сначала подключите облако на этом компьютере — хаб получает задания через него', 'bad', 8000); return; }
+          closeModal();
+          ACT.makeInstaller({ opts: { kind: 'apk', role: 'hub', roleName: 'Хаб печати', operator: v('operator').value.trim() || 'Хаб печати', withData: false, withAi: false, withCloud: true, pin: '', readerOnly: true } });
+          return;
+        }
         const id = v('role').value, pin = v('pin').value.trim();
         if (kind.value === 'ios' && !/^\d{6,8}$/.test(pin)) { toast('Для iOS / Сайт версии PIN-код обязателен: от 6 до 8 цифр', 'bad'); v('pin').focus(); return; }
         if (pin && !/^\d{4,8}$/.test(pin)) { toast('PIN-код: от 4 до 8 цифр', 'bad'); v('pin').focus(); return; }
@@ -1134,4 +1149,382 @@ function openRolePreview() {
       });
     },
   });
+}
+/* ---------------------------------------------------------------- Хаб печати
+   Телефон-хаб (роль «hub», установщик «Хаб печати») стоит у принтера. Любое другое устройство — «пульт»:
+   в окне печати галочка «Печатать через хаб» кладёт задание в облако, хаб забирает его и печатает сам.
+   Облако: ветка hub — j-<id>.json (что, кто, состояние, копии, страницы, cancel — «отменить») и j-<id>.html
+   (готовая страница, убирается после печати); ветка hub-beat — отметка хаба «на связи» раз в минуту (без истории,
+   с зарядкой батареи). Состояние задания меняет только хаб, пульт лишь ставит cancel. Старше 3 дней задания хаб удаляет. */
+const HUB_BEAT = 60, HUB_STALE = 200, HUB_KEEP_DAYS = 3, HUB_LOW = 20;
+const HUB_ST = { wait: 'В очереди…', printing: 'В процессе…', done: 'Готово!', error: 'Ошибка', cancelled: 'Отменено' };
+const hubEnd = j => ['done', 'error', 'cancelled'].includes(j.status);
+async function ghx(method, path, body) {
+  const r = await api('POST', '/api/sync/gh', JSON.stringify({ method, path, body }));
+  if (r.code >= 400) { const e = new Error(r.msg || 'облако ответило ' + r.code); e.code = r.code; throw e; }
+  return r.r;
+}
+const b64utf8 = s => new TextDecoder().decode(Uint8Array.from(atob(String(s).replace(/\s/g, '')), c => c.charCodeAt(0)));
+async function hubHead(br) {
+  try { return (await ghx('GET', '/git/ref/heads/' + br)).object.sha; } catch (e) { if (e.code === 404 || e.code === 409) return null; throw e; }
+}
+async function hubTree(h) {
+  if (!h) return {};
+  const t = await ghx('GET', '/git/trees/' + (await ghx('GET', '/git/commits/' + h)).tree.sha), o = {};
+  for (const x of t.tree || []) if (x.type === 'blob') o[x.path] = x.sha;
+  return o;
+}
+const hubJson = new Map(); // sha → задание: содержимое по sha не меняется
+async function hubBlob(sha, keep = true) {
+  if (keep && hubJson.has(sha)) return hubJson.get(sha);
+  const v = b64utf8((await ghx('GET', '/git/blobs/' + sha)).content);
+  if (keep) hubJson.set(sha, v);
+  return v;
+}
+const hubPut = async text => (await ghx('POST', '/git/blobs', { content: text, encoding: 'utf-8' })).sha;
+const hubJobTime = id => parseInt(String(id).slice(0, -4), 36) || 0;
+// ветку hub меняем поверх последней версии: пульт и хаб пишут одновременно — GitHub откажет одному, тот повторит
+async function hubWrite(change, msg) {
+  for (let i = 0; ; i++) {
+    const h = await hubHead('hub'), ent = await hubTree(h);
+    await change(ent);
+    for (const p of Object.keys(ent)) if (/^j-/.test(p) && hubJobTime(p.slice(2).replace(/\.\w+$/, '')) < Date.now() - HUB_KEEP_DAYS * 864e5) delete ent[p];
+    if (!ent['hub.txt']) ent['hub.txt'] = await hubPut('Очередь печати хаба Ели-Худели. Не меняйте вручную.\n');
+    const tree = await ghx('POST', '/git/trees', { tree: Object.entries(ent).filter(([, s]) => s).map(([path, sha]) => ({ path, mode: '100644', type: 'blob', sha })) });
+    const com = await ghx('POST', '/git/commits', { message: msg, tree: tree.sha, parents: h ? [h] : [] });
+    try {
+      await (h ? ghx('PATCH', '/git/refs/heads/hub', { sha: com.sha }) : ghx('POST', '/git/refs', { ref: 'refs/heads/hub', sha: com.sha }));
+      return;
+    } catch (e) {
+      if (i >= 5 || ![409, 422].includes(e.code)) throw e;
+      await new Promise(r => setTimeout(r, 500 + Math.random() * 1500));
+    }
+  }
+}
+async function hubJobs() { // все задания очереди, по времени
+  const ent = await hubTree(await hubHead('hub')), jobs = [];
+  for (const [p, sha] of Object.entries(ent)) if (/^j-.*\.json$/.test(p)) jobs.push(JSON.parse(await hubBlob(sha)));
+  return jobs.sort((a, b) => (a.at < b.at ? -1 : 1));
+}
+// отметка хаба: {at (секунды), who, printer, err, batt (% или -1), chg}; null — хаба ещё не было
+async function hubBeatRead() {
+  const ent = await hubTree(await hubHead('hub-beat'));
+  return ent['beat.json'] ? JSON.parse(await hubBlob(ent['beat.json'])) : null;
+}
+const hubOnline = b => !!b && Date.now() / 1000 - b.at < HUB_STALE;
+const hubSeen = b => (b ? new Date(b.at * 1000).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
+const hubBatt = b => (b && b.batt >= 0 ? `${b.batt}%${b.chg ? ' · заряжается' : ''}` : '');
+const hubLow = b => hubOnline(b) && b.batt >= 0 && b.batt <= HUB_LOW && !b.chg;
+function hubLowNote(b) { // «мало зарядки» — не чаще раза в час
+  if (!hubLow(b) || Date.now() - (S.hubLowAt || 0) < 3600e3) return;
+  S.hubLowAt = Date.now();
+  toast(`На хабе мало зарядки (${b.batt}%) — поставьте телефон-хаб на зарядку`, 'bad', 12000);
+}
+async function hubBattCheck() { // пульты раз в 10 минут смотрят зарядку хаба
+  if (!hubCanSend()) return;
+  try { hubLowNote(await hubBeatRead()); } catch { /* нет связи — в следующий раз */ }
+}
+
+/* ------------------------------ пульт: отправить задание, следить, отменить */
+const hubCanSend = () => !!(S.sync && S.sync.connected) && realRole() !== 'hub';
+// «1-3, 5» → «1-3,5»; пусто или «все» — все страницы
+function hubPages(s) {
+  s = String(s || '').replace(/\s/g, '').replace(/[–—]/g, '-');
+  if (!s || /^(все|all)$/i.test(s)) return '';
+  if (!/^\d+(-\d+)?(,\d+(-\d+)?)*$/.test(s) || s.split(',').some(r => { const [a, b = a] = r.split('-').map(Number); return a < 1 || b < a; }))
+    throw new Error('страницы напишите так: 1-3, 5 (или оставьте пустым — все)');
+  return s;
+}
+async function hubSend(title, html, paper = '', opt = {}) {
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const job = { id, title: String(title || 'Печать').replace(/<[^>]*>/g, '').slice(0, 120), by: operator() || roleName(), dev: (S.sync && S.sync.me && S.sync.me.pc) || '', at: localIso(), status: 'wait', paper,
+    copies: Math.min(50, Math.max(1, parseInt(opt.copies, 10) || 1)), pages: hubPages(opt.pages) };
+  const hs = await hubPut(html), js = await hubPut(JSON.stringify(job));
+  await hubWrite(ent => { ent[`j-${id}.json`] = js; ent[`j-${id}.html`] = hs; }, `Печать · ${job.by} · ${job.title}`);
+  hubTrack(job);
+  return id;
+}
+// отменить: пометка cancel, а остановит и поставит «Отменено» сам хаб (в том числе посреди печати)
+async function hubCancel(ids) {
+  await hubWrite(async ent => {
+    for (const id of ids) {
+      const k = `j-${id}.json`;
+      if (!ent[k]) continue;
+      const j = JSON.parse(await hubBlob(ent[k]));
+      if (!hubEnd(j) && !j.cancel) ent[k] = await hubPut(JSON.stringify({ ...j, cancel: operator() || roleName() }));
+    }
+  }, 'Отмена печати');
+}
+const hubMayCancel = j => !hubEnd(j) && !j.cancel && (realRole() === 'hub' || j.by === (operator() || roleName()) || can('admin.settings'));
+function hubTrack(job) {
+  S.hubJobs = [...(S.hubJobs || []).filter(j => j.id !== job.id), { ...job, since: Date.now() }];
+  if (!S.hubTimer) S.hubTimer = setTimeout(hubWatch, 3000);
+}
+function hubMark(j, beat) {
+  j.offline = j.status === 'wait' && !j.cancel && !hubOnline(beat) ? (beat ? `хаб вне сети с ${hubSeen(beat)}` : 'хаб ещё ни разу не включался') : '';
+  j.net = '';
+  return j;
+}
+// свои задания: о каждой смене состояния — всплывающая строка; весь список — в меню «Хаб»
+async function hubWatch() {
+  S.hubTimer = null;
+  const jobs = (S.hubJobs || []).filter(j => !hubEnd(j) && Date.now() - j.since < 60 * 60e3);
+  if (!jobs.length) return;
+  try {
+    const [ent, beat] = await Promise.all([hubTree(await hubHead('hub')), hubBeatRead()]);
+    hubLowNote(beat);
+    for (const j of jobs) {
+      const was = hubLine(j), sha = ent[`j-${j.id}.json`];
+      if (!sha) Object.assign(j, { status: 'error', msg: 'задание пропало из очереди' });
+      else hubMark(Object.assign(j, JSON.parse(await hubBlob(sha))), beat);
+      const now = hubLine(j);
+      if (now !== was) toast(`Печать «${j.title}»: ${now}`, j.status === 'done' ? 'ok' : j.status === 'error' || j.offline ? 'bad' : '', j.status === 'error' || j.offline ? 9000 : 4000);
+    }
+  } catch (e) { jobs.forEach(j => { j.net = e.message; }); }
+  if (jobs.some(j => !hubEnd(j))) S.hubTimer = setTimeout(hubWatch, 5000);
+}
+const hubLine = j => (j.net ? `Ошибка: нет связи с облаком${j.status === 'wait' ? ' — задание в очереди' : ''}`
+  : j.status === 'error' ? 'Ошибка: ' + (j.msg || 'не напечаталось')
+    : j.status === 'cancelled' || (j.cancel && j.status === 'wait') ? 'Отменено'
+      : j.cancel ? 'Останавливаю…'
+        : j.offline ? `Ошибка: вне сети — ${j.offline}. Напечатает, когда хаб появится`
+          : HUB_ST[j.status] || j.status);
+const hubOpts = j => (j.copies > 1 ? ` · копий: ${j.copies}` : '') + (j.pages ? ` · стр. ${j.pages}` : '') + (j.paper === 'a5' ? ' · A5' : '');
+const hubCls = j => (j.status === 'done' ? 'hub-ok' : j.status === 'error' || j.offline || j.net ? 'hub-bad' : j.status === 'cancelled' || j.cancel ? 'muted' : 'hub-run');
+function hubJobRows(jobs, btn) {
+  return jobs.length ? `<table class="t compact"><tbody>${jobs.map(j => `<tr><td class="nowrap">${esc(String(j.at).slice(5, 16).replace('T', ' '))}</td>
+    <td>${esc(j.title)}<div class="muted small">${esc(j.by)}${j.dev ? ' · ' + esc(j.dev) : ''}${esc(hubOpts(j))}</div></td>
+    <td><span class="${hubCls(j)}">${esc(hubLine(j))}</span></td><td class="nowrap">${hubMayCancel(j) ? btn(j) : ''}</td></tr>`).join('')}</tbody></table>`
+    : '<div class="muted">Заданий пока нет</div>';
+}
+
+/* ------------------------------ меню «Хаб» на пульте: хаб, принтер, зарядка, очередь */
+function viewHub() {
+  setTimeout(hubViewLoad, 0);
+  return `<div class="page-head"><h1>Хаб печати</h1><div class="sub">телефон у принтера печатает то, что отправили с галочкой «Печатать через хаб»</div></div><div id="hubBox">${hubViewHtml()}</div>`;
+}
+function hubViewHtml() {
+  const V = S.hubV;
+  if (!V) return '<div class="card muted">Проверяю хаб…</div>';
+  const b = V.beat, on = hubOnline(b), busy = V.jobs.find(j => j.status === 'printing');
+  const head = V.err && !b ? `<div class="card"><div style="font-size:18px">🔴 Нет связи с облаком</div><div class="muted small mt">${esc(V.err)}</div></div>`
+    : `<div class="card"><div style="font-size:18px">${!b ? '⚪ Хаба ещё нет' : !on ? '🔴 Хаб вне сети' : busy ? '🟡 Печатает: ' + esc(busy.title) : '🟢 На связи — ждёт заданий'}</div>
+      ${b ? `<div class="kv mt"><b>Хаб</b><span>${esc(b.who || '')}${on ? '' : ' · последний раз на связи ' + esc(hubSeen(b))}</span>
+        <b>Принтер</b><span>🖨 ${esc(b.printer || '')}</span>
+        ${b.batt >= 0 ? `<b>Зарядка</b><span class="${hubLow(b) ? 'hub-bad' : ''}">${esc(hubBatt(b))}${hubLow(b) ? ' — мало, поставьте хаб на зарядку' : ''}</span>` : ''}
+        ${b.err ? `<b>Ошибка</b><span class="hub-bad">${esc(b.err)}</span>` : ''}</div>`
+    : '<div class="muted small mt">Установите хаб: «Админ» → «Настройки и установщик» → «Скачать установщик» → «Хаб печати».</div>'}
+      ${V.err ? `<div class="muted small mt">Нет связи с облаком: ${esc(V.err)}</div>` : ''}</div>`;
+  const jobs = V.jobs.slice().reverse().slice(0, 30), act = jobs.filter(hubMayCancel);
+  return head + `<div class="card"><div class="row" style="justify-content:space-between;gap:10px;margin-bottom:8px"><h3 style="margin:0">Очередь печати</h3>
+    ${act.length > 1 ? `<button class="btn btn-sm" data-hubc="all">Отменить все (${act.length})</button>` : ''}</div>
+    ${hubJobRows(jobs, j => `<button class="btn btn-sm" data-hubc="${esc(j.id)}">Отменить</button>`)}</div>`;
+}
+async function hubViewLoad() {
+  clearTimeout(S.hubVT);
+  if (S.view !== 'hub' || S.hubVBusy) return;
+  S.hubVBusy = true;
+  try {
+    const [jobs, beat] = await Promise.all([hubJobs(), hubBeatRead()]);
+    S.hubV = { beat, jobs: jobs.map(j => hubMark(j, beat)), err: '' };
+    hubLowNote(beat);
+  } catch (e) { S.hubV = { beat: null, jobs: [], ...(S.hubV || {}), err: e.message }; }
+  S.hubVBusy = false;
+  const box = document.getElementById('hubBox');
+  if (box) box.innerHTML = hubViewHtml();
+  if (S.view === 'hub') S.hubVT = setTimeout(hubViewLoad, 5000);
+}
+if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', async e => {
+  const b = e.target.closest && e.target.closest('[data-hubc]');
+  if (!b) return;
+  const id = b.dataset.hubc, ids = id === 'all' ? ((S.hubV && S.hubV.jobs) || []).filter(hubMayCancel).map(j => j.id) : [id];
+  b.disabled = true;
+  try {
+    await hubCancel(ids);
+    toast(ids.length > 1 ? `Отменено заданий: ${ids.length}` : 'Отменено — хаб это не напечатает (если уже печатает — остановит)', 'ok', 6000);
+  } catch (err) { toast('Не удалось отменить: ' + err.message, 'bad', 8000); }
+  hubViewLoad();
+});
+
+/* ------------------------------ сам хаб: экран, отметка «на связи», печать заданий */
+const hubCfg = () => { try { return JSON.parse(lsGet('eh_hubcfg') || '{}'); } catch { return {}; } };
+const hubPrinterLabel = (c = hubCfg()) => (c.mode === 'dialog' ? 'принтер по кабелю (окно печати Android)' : c.addr ? (c.name ? `${c.name} (${c.addr})` : 'Wi-Fi принтер ' + c.addr) : 'принтер не выбран');
+const hubAndroid = (fn, dflt = '{}') => { try { return JSON.parse(window.EHAndroid && EHAndroid[fn] ? EHAndroid[fn]() : dflt); } catch { return JSON.parse(dflt); } };
+async function hubStart() {
+  document.body.classList.add('hub-mode');
+  S.hub = { jobs: [], err: '', head: null, beatAt: 0, busy: null, busyId: null, nextAt: 0, found: null, more: false };
+  api('POST', '/api/sync/hello', JSON.stringify({ who: operator() || 'Хаб печати', reader: true })).catch(() => {});
+  if (window.EHAndroid && EHAndroid.hubSetup) EHAndroid.hubSetup(); // служба в фоне — работает и с погасшим экраном; спросить права
+  window.hubPulse = hubKick; // служба Android будит хаб каждые 10 секунд, даже когда экран выключен
+  $('#view').addEventListener('click', hubClick);
+  $('#view').addEventListener('change', e => { if (e.target.name === 'haddr' && e.target.value.trim()) hubConnect({ addr: e.target.value.trim() }); });
+  $('#view').addEventListener('toggle', e => { if (e.target.id === 'hmore') S.hub.more = e.target.open; }, true);
+  hubRender(true);
+  hubTick();
+  setInterval(hubRender, 15000); // права и зарядка могли поменяться
+}
+function hubRender(force) {
+  const f = document.activeElement;
+  if (!force && f && f.name === 'haddr') return; // не мешать вписывать адрес принтера
+  const c = hubCfg(), p = hubAndroid('hubPerms'), bt = hubAndroid('hubBattery'), H = S.hub, low = bt.level >= 0 && bt.level <= HUB_LOW && !bt.charging;
+  const perm = (ok, name, act, hint) => `<div class="row" style="gap:10px;margin:6px 0"><span style="flex:1">${name}<div class="muted small">${hint}</div></span>${ok ? '<span class="hub-ok">разрешено</span>' : act ? `<button class="btn btn-sm" data-h="${act}">Разрешить</button>` : ''}</div>`;
+  const found = !H.found ? '' : H.found === 'busy' ? '<div class="muted mt">Ищу принтеры в Wi-Fi сети… (около 10 секунд)</div>'
+    : !H.found.length ? '<div class="muted mt">Принтеры не найдены. Принтер включён и в той же Wi-Fi сети, что телефон? Есть право «Устройства в сети»? Можно вписать адрес вручную ниже.</div>'
+      : `<div class="mt">${H.found.map((x, i) => `<div class="row" style="gap:10px;padding:8px 0;border-bottom:1px dashed var(--line)">
+        <span style="flex:1"><b>${esc(x.name)}</b><div class="muted small">${esc([x.model, x.addr].filter(Boolean).join(' · '))}</div></span>
+        ${c.mode !== 'dialog' && c.addr === x.addr ? '<span class="hub-ok">подключён</span>' : `<button class="btn btn-sm btn-green" data-h="pick" data-i="${i}">Подключить</button>`}</div>`).join('')}</div>`;
+  $('#view').innerHTML = `<div class="page-head"><h1>Хаб печати</h1><div class="sub">этот телефон печатает то, что присылают с других устройств</div></div>
+    <div class="card"><div style="font-size:20px">${H.err ? '🔴 ' + esc(H.err) : H.busy ? '🟡 Печатает: ' + esc(H.busy) : '🟢 На связи — ждёт заданий'}</div>
+      ${H.busy ? '<button class="btn btn-sm mt" data-h="stop">Остановить печать</button>' : ''}
+      ${bt.level >= 0 ? `<div class="mt ${low ? 'hub-bad' : ''}">Зарядка ${bt.level}%${bt.charging ? ' · заряжается' : low ? ' — мало зарядки, поставьте телефон на зарядку' : ''}</div>` : ''}
+      <div class="muted small mt">Экран можно выключить — хаб работает в фоне (значок в шторке уведомлений). Держите телефон на зарядке.</div></div>
+    <div class="card mt"><h3>Принтер</h3>
+      <div>${c.mode === 'dialog' ? '🖨 Принтер по кабелю — через окно печати Android (на хабе нужно нажать «Печать»)' : c.addr ? '🖨 ' + esc(hubPrinterLabel(c)) : '🖨 Принтер не выбран — нажмите «Найти принтеры»'}</div>
+      <div class="row mt" style="gap:8px;flex-wrap:wrap"><button class="btn btn-green" data-h="find" ${H.found === 'busy' ? 'disabled' : ''}>Найти принтеры</button>
+        <button class="btn" data-h="test" ${c.addr || c.mode === 'dialog' ? '' : 'disabled'}>Проверочная страница</button></div>
+      ${found}
+      <details class="mt" id="hmore" ${H.more ? 'open' : ''}><summary class="muted small" style="cursor:pointer">Другое подключение</summary>
+        <label class="field mt"><span>Адрес Wi-Fi принтера вручную (IP, например 192.168.1.50 — в настройках принтера или его отчёте о сети)</span>
+          <input class="input" name="haddr" value="${esc(c.mode === 'dialog' ? '' : c.addr || '')}" placeholder="192.168.1.50" inputmode="url"></label>
+        <button class="btn btn-sm mt" data-h="usb">Принтер по кабелю (USB) — окно печати Android</button></details></div>
+    <div class="card mt"><h3>Права хаба</h3>
+      ${perm(!!p.service, 'Работа с выключенным экраном', 'service', 'хаб работает в фоне — значок «Хаб печати» в шторке уведомлений')}
+      ${perm(!!p.battery, 'Без ограничения батареи', 'battery', 'иначе Android усыпит хаб и задания будут ждать')}
+      ${perm(p.net !== false, 'Устройства в сети', 'net', 'нужно, чтобы найти Wi-Fi принтер и печатать на него')}
+      ${perm(p.notify !== false, 'Уведомления', 'notify', 'значок работы хаба и «мало зарядки»')}
+      ${window.EHAndroid && EHAndroid.hubPerms ? '<button class="btn btn-sm mt" data-h="settings">Открыть настройки приложения</button>' : '<div class="muted small">Хаб работает только в приложении Android.</div>'}</div>
+    <div class="card mt"><h3>Последние задания</h3>${hubJobRows(H.jobs.slice(-15).reverse(), j => `<button class="btn btn-sm" data-h="cancel" data-id="${esc(j.id)}">${j.status === 'printing' ? 'Остановить' : 'Отменить'}</button>`)}</div>`;
+}
+async function hubConnect(x) { // проверить принтер и запомнить
+  toast('Подключаюсь к принтеру…');
+  try {
+    const r = JSON.parse(await hubCall('hubCheck', [x.addr], 20e3) || '{}');
+    lsSet('eh_hubcfg', JSON.stringify({ mode: 'ipp', addr: x.addr, name: x.name || r.model || '' }));
+    toast(`Подключено: ${x.name || r.model || x.addr}${r.state ? ' · ' + r.state : ''} — напечатайте проверочную страницу`, 'ok', 7000);
+  } catch (err) { toast('Не подключился: ' + err.message, 'bad', 9000); }
+  S.hub.beatAt = 0; // принтер сменили — сразу сказать пультам
+  hubRender(true);
+}
+async function hubClick(e) {
+  const b = e.target.closest('[data-h]');
+  if (!b) return;
+  const a = b.dataset.h;
+  if (a === 'test') {
+    b.disabled = true;
+    try { await hubPrintNative('Проверка хаба', `<!doctype html><html><head><meta charset="utf-8"></head><body style="font-family:Arial;padding:20mm"><h1>Хаб печати Ели-Худели</h1><p>Проверочная страница — принтер работает.</p><p>${esc(new Date().toLocaleString('ru-RU'))}</p></body></html>`); toast('Проверочная страница отправлена на принтер', 'ok'); } catch (err) { toast('Ошибка: ' + err.message, 'bad', 9000); }
+    b.disabled = false;
+  } else if (a === 'find') {
+    S.hub.found = 'busy';
+    hubRender(true);
+    try { S.hub.found = JSON.parse(await hubCall('hubFind', [], 40e3) || '[]'); } catch (err) { S.hub.found = []; toast('Поиск принтеров: ' + err.message, 'bad', 9000); }
+    hubRender(true);
+  } else if (a === 'pick') hubConnect(S.hub.found[+b.dataset.i]);
+  else if (a === 'usb') {
+    lsSet('eh_hubcfg', JSON.stringify({ ...hubCfg(), mode: 'dialog' }));
+    S.hub.beatAt = 0;
+    toast('Принтер по кабелю: на каждое задание хаб откроет окно печати — выберите там принтер и нажмите «Печать»', 'ok', 9000);
+    hubRender(true);
+  } else if (a === 'stop' || a === 'cancel') {
+    const id = a === 'stop' ? S.hub.busyId : b.dataset.id;
+    if (!id) return;
+    b.disabled = true;
+    if (id === S.hub.busyId) hubAbort();
+    try { await hubCancel([id]); } catch (err) { toast('Не удалось отменить: ' + err.message, 'bad', 8000); }
+    S.hub.head = null; // перечитать очередь
+    hubKick();
+  } else if (window.EHAndroid && EHAndroid.hubAsk) EHAndroid.hubAsk(a);
+}
+// вызов Android с ответом через window.__hubDone(id, ok, msg)
+function hubCall(fn, args, ms) {
+  return new Promise((res, rej) => {
+    if (!window.EHAndroid || !EHAndroid[fn]) { rej(new Error('хаб работает только в приложении Android — обновите приложение (новый .apk)')); return; }
+    const id = 'p' + Date.now() + Math.random().toString(36).slice(2, 5);
+    window.__hubCb = window.__hubCb || {};
+    window.__hubCb[id] = (ok, msg) => { delete window.__hubCb[id]; if (ok) res(msg); else rej(new Error(msg || 'принтер не ответил')); };
+    setTimeout(() => { if (window.__hubCb[id]) window.__hubCb[id](false, `нет ответа за ${Math.round(ms / 60e3) || 1} мин.`); }, ms);
+    if (fn === 'hubPrint') S.hub.cbId = id;
+    EHAndroid[fn](id, ...args);
+  });
+}
+function hubPrintNative(title, html, opt = {}) {
+  const c = hubCfg();
+  if (c.mode !== 'dialog' && !c.addr) return Promise.reject(new Error('на хабе не выбран принтер'));
+  return hubCall('hubPrint', [title, html, JSON.stringify({ ...c, ...opt })], 300e3); // PDF до 2 минут + отправка на принтер
+}
+function hubAbort() { // остановить печать: Android обрывает отправку на принтер, задание — «Отменено»
+  S.hub.abort = true;
+  if (window.EHAndroid && EHAndroid.hubCancel) EHAndroid.hubCancel();
+  const cb = window.__hubCb && window.__hubCb[S.hub.cbId];
+  if (cb) cb(false, 'остановлено');
+}
+window.__hubDone = (id, ok, msg) => { if (window.__hubCb && window.__hubCb[id]) window.__hubCb[id](ok, msg); };
+async function hubBeatWrite() {
+  const bt = hubAndroid('hubBattery');
+  const b = await hubPut(JSON.stringify({ at: Date.now() / 1000, who: operator() || 'Хаб печати', printer: hubPrinterLabel(), err: S.hub.err || '', batt: bt.level >= 0 ? bt.level : -1, chg: !!bt.charging }));
+  const t = await ghx('POST', '/git/trees', { tree: [{ path: 'beat.json', mode: '100644', type: 'blob', sha: b }] });
+  const c = await ghx('POST', '/git/commits', { message: 'Хаб на связи', tree: t.sha, parents: [] });
+  try { await ghx('PATCH', '/git/refs/heads/hub-beat', { sha: c.sha, force: true }); } catch (e) {
+    if (e.code !== 422 && e.code !== 404) throw e;
+    await ghx('POST', '/git/refs', { ref: 'refs/heads/hub-beat', sha: c.sha }); // первый запуск хаба
+  }
+}
+async function hubSet(id, patch) {
+  await hubWrite(async ent => {
+    const k = `j-${id}.json`;
+    if (!ent[k]) return;
+    ent[k] = await hubPut(JSON.stringify({ ...JSON.parse(await hubBlob(ent[k])), ...patch }));
+    if (hubEnd(patch)) delete ent[`j-${id}.html`]; // страница больше не нужна
+  }, `Хаб: ${HUB_ST[patch.status] || patch.status}`);
+}
+function hubKick() { if (S.hub && !S.hub.running && Date.now() >= S.hub.nextAt) hubTick(); }
+async function hubTick() {
+  S.hub.running = true;
+  let again = false;
+  try {
+    if (Date.now() - S.hub.beatAt > HUB_BEAT * 1000) { await hubBeatWrite(); S.hub.beatAt = Date.now(); }
+    const h = await hubHead('hub');
+    if (h && h !== S.hub.head) {
+      const jobs = S.hub.jobs = await hubJobs();
+      // «В процессе» осталось от прошлого запуска хаба (выключили посреди печати) — честно говорим пульту
+      const stuck = jobs.find(j => j.status === 'printing');
+      const dropped = jobs.find(j => j.status === 'wait' && j.cancel);
+      const next = jobs.find(j => j.status === 'wait' && !j.cancel);
+      if (stuck) await hubSet(stuck.id, stuck.cancel ? { status: 'cancelled', doneAt: localIso() } : { status: 'error', msg: 'хаб перезапустился во время печати — отправьте ещё раз' });
+      else if (dropped) await hubSet(dropped.id, { status: 'cancelled', doneAt: localIso() });
+      else if (next) await hubRun(next);
+      else S.hub.head = h;
+      again = !!(stuck || dropped || next);
+    }
+    S.hub.err = '';
+  } catch (e) {
+    S.hub.err = /fetch|network|связ/i.test(e.message) ? 'Нет связи с облаком — проверьте интернет' : e.message;
+    S.hub.busy = S.hub.busyId = null;
+  }
+  S.hub.running = false;
+  hubRender();
+  const ms = again ? 300 : 10000;
+  S.hub.nextAt = Date.now() + ms;
+  setTimeout(hubKick, ms);
+}
+async function hubRun(j) {
+  Object.assign(S.hub, { busy: j.title, busyId: j.id, abort: false });
+  hubRender();
+  await hubSet(j.id, { status: 'printing', startAt: localIso() });
+  const watch = setInterval(async () => { // «Отменить» с пульта — видно и посреди печати
+    try {
+      const k = (await hubTree(await hubHead('hub')))[`j-${j.id}.json`];
+      if (k && JSON.parse(await hubBlob(k)).cancel && !S.hub.abort) hubAbort();
+    } catch { /* нет связи — печатаем дальше */ }
+  }, 5000);
+  let res;
+  try {
+    const sha = (await hubTree(await hubHead('hub')))[`j-${j.id}.html`];
+    if (!sha) throw new Error('страница задания не найдена');
+    await hubPrintNative(j.title, await hubBlob(sha, false), { paper: j.paper || '', copies: j.copies || 1, pages: j.pages || '' });
+    res = { status: 'done', doneAt: localIso() };
+  } catch (e) { res = { status: 'error', msg: e.message, doneAt: localIso() }; }
+  clearInterval(watch);
+  if (S.hub.abort && res.status === 'error') res = { status: 'cancelled', doneAt: res.doneAt };
+  await hubSet(j.id, res);
+  Object.assign(S.hub, { busy: null, busyId: null, abort: false });
 }
