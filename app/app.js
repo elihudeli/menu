@@ -4036,7 +4036,7 @@ function viewPacking() {
       <div class="row"><button class="btn" data-act="printPacking" title="Та же таблица, что и в Excel">Печать</button>
         <button class="btn" data-act="printChecklist" title="Чек-листы комплектации пакетов: конвейер и индивидуальное меню — по приёмам пищи каждого клиента">Чек-листы</button>
         <select class="input" data-bind="plang" title="Язык печати и Excel: надписи переводит словарь программы, аллергены — ИИ" style="width:auto;padding:4px 8px">${Object.entries(LANGS).map(([k, l]) => `<option value="${k}" ${(lsGet('eh_plang') || 'ru') === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
-        <button class="btn btn-green" data-act="exportPacking">Excel: фасовка</button>
+        <button class="btn btn-green" data-act="kitchenList" title="Таблица фасовки для кухни — сохранить файлом: PDF, Excel или Word">Список кухни</button>
         <button class="btn" data-act="aiAllergens" ${S.alBusy ? 'disabled' : ''} title="ИИ покажет, как переписать аллергены понятно, без изменения смысла; применится только то, что отметите">${S.alBusy ? 'ИИ оформляет…' : 'Оформить аллергены (ИИ)'}</button></div>
       <div class="row mt"><button class="btn btn-green" data-act="labels" data-k="all">Бирки на все пакеты (${all.length})</button>
         ${newcomersOn(D).size ? `<button class="btn btn-red" data-act="labels" data-k="new">Распечатать бирки новеньких (${newcomersOn(D).size})</button>` : ''}
@@ -5178,7 +5178,10 @@ async function printDialog({ title, info, html, css, sheets, scale, paper, onPre
         ${scale ? `<b>Масштаб</b><span class="pr-scale"><input type="range" name="pscale" min="60" max="160" step="5" value="${scale}"><b id="prScaleV">${scale}%</b> · листов примерно: <b id="prPages">…</b></span>` : ''}
         <b>Язык печати</b><span><select class="input" name="plang" style="padding:3px 8px">${Object.entries(LANGS).map(([k, l]) => `<option value="${k}" ${(lsGet('eh_plang') || 'ru') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></span>
         <b>Принтер</b><span>${esc(pr.name || (window.EHAndroid ? 'выберите в окне печати телефона' : 'принтер по умолчанию в Windows'))}</span>
-        ${sides ? `<b>Стороны</b><span><label class="row small" style="gap:6px"><input type="checkbox" name="oneside" ${lsGet('eh_oneside') === '1' ? 'checked' : ''}> Только с одной стороны</label></span>` : ''}</div>
+        ${sides ? `<b>Стороны</b><span><label class="row small" style="gap:6px"><input type="checkbox" name="oneside" ${lsGet('eh_oneside') === '1' ? 'checked' : ''}> Только с одной стороны</label></span>` : ''}
+        ${hubCanSend() ? `<b>Хаб</b><span><label class="row small" style="gap:6px"><input type="checkbox" name="viahub" ${lsGet('eh_viahub') !== '0' ? 'checked' : ''}> Печатать через хаб</label> <span class="muted small" id="hubState">проверяю хаб…</span>
+          <span class="row small" id="hubOpts" style="gap:6px;margin-top:4px" ${lsGet('eh_viahub') !== '0' ? '' : 'hidden'}>Копий <input class="input" type="number" name="hcopies" min="1" max="50" value="1" style="width:64px">
+            Страницы <input class="input" name="hpages" placeholder="все" title="Например: 1-3, 5 — пусто: все страницы" style="width:110px"></span></span>` : ''}</div>
       ${info || ''}
       <div class="pr-prev"><iframe id="prFrame" title="Предпросмотр"></iframe></div>
       <div class="muted small mt">Выше — так будет напечатано. ${pr.quick ? 'После «Печатать» листы сразу уйдут на этот принтер. Другой принтер — сделайте его основным в Windows (или выключите быструю печать в «Админ»). С галочкой «Только с одной стороны» откроется окно печати: выключите там двустороннюю печать и нажмите «Печать».'
@@ -5213,8 +5216,18 @@ async function printDialog({ title, info, html, css, sheets, scale, paper, onPre
         }, 350);
       };
       prev();
-      root.addEventListener('change', prev);
-      root.addEventListener('input', e => { if (e.target.type === 'number' || e.target.type === 'range') prev(); });
+      const hubOff = () => { const c = root.querySelector('[name="viahub"]'); if (c && c.checked && lsGet('eh_viahub') !== '1') { c.checked = false; $('#hubOpts', root).hidden = true; } };
+      if (hubCanSend()) hubBeatRead().then(b => { // хаб не на связи — печатаем здесь, если сами не выбрали «через хаб»
+        hubLowNote(b);
+        $('#hubState', root).textContent = hubOnline(b) ? `на связи · ${b.printer}${b.batt >= 0 ? ' · зарядка ' + b.batt + '%' : ''}` : b ? `вне сети с ${hubSeen(b)}` : 'хаба ещё нет — установите «Хаб печати»';
+        if (!hubOnline(b)) hubOff();
+      }, () => { $('#hubState', root).textContent = 'нет связи с облаком'; hubOff(); });
+      const HUBF = ['viahub', 'hcopies', 'hpages']; // поля хаба на предпросмотр не влияют
+      root.addEventListener('change', e => {
+        if (e.target.name === 'viahub') { $('#hubOpts', root).hidden = !e.target.checked; lsSet('eh_viahub', e.target.checked ? '1' : '0'); }
+        if (!HUBF.includes(e.target.name)) prev();
+      });
+      root.addEventListener('input', e => { if ((e.target.type === 'number' || e.target.type === 'range') && !HUBF.includes(e.target.name)) prev(); });
       $('[data-m="pdf"]', root)?.addEventListener('click', async e => {
         const plg = root.querySelector('[name="plang"]').value;
         const h0 = () => (typeof html === 'function' ? html(root) : html);
@@ -5240,7 +5253,19 @@ async function printDialog({ title, info, html, css, sheets, scale, paper, onPre
         const h = translateHtml(await trFreeHtml(typeof html === 'function' ? html(root) : html, plg), plg);
         const oneSide = !!root.querySelector('[name="oneside"]')?.checked;
         if (sides) lsSet('eh_oneside', oneSide ? '1' : '');
+        const viaHub = !!root.querySelector('[name="viahub"]')?.checked;
+        let hopt = {};
+        if (viaHub) { // неверные страницы — сказать до закрытия окна
+          try { hopt = { copies: root.querySelector('[name="hcopies"]').value, pages: hubPages(root.querySelector('[name="hpages"]').value) }; } catch (err) { toast('Ошибка: ' + err.message, 'bad', 7000); return; }
+        }
         closeModal();
+        if (viaHub) { // готовая страница — в очередь хаба; состояние — всплывающими строками и в меню «Хаб»
+          const doc = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>${esc(pdf || 'Ели-Худели')}</title><link rel="stylesheet" href="styles.css">
+            <style>${PRINT_BASE_CSS}${cssOf()}</style></head><body class="printdoc">${h}<script>${FIT_MENU_JS}; fitMenuCards(document);</script></body></html>`;
+          toast('Отправляю в хаб…', 'ok');
+          try { await hubSend(title, doc, paper?.(root) === 'a5' ? 'a5' : '', hopt); toast('Отправлено в хаб — состояние в меню «Хаб»', 'ok'); } catch (err) { toast('Ошибка: не удалось отправить в хаб — ' + err.message, 'bad', 9000); }
+          return;
+        }
         const a5 = sides && paper?.(root) === 'a5'; // бумагу выбирает принтер, а не страница: A5 выбирают в окне печати
         printIntoFrame(h, PRINT_BASE_CSS + cssOf(), oneSide || a5, a5 ? 'a5' : '');
         toast(a5 ? 'В окне печати выберите размер бумаги A5' : pr.quick && !oneSide ? 'Отправлено на печать' : 'Открываю окно печати…', 'ok', a5 ? 7000 : undefined);
@@ -8232,6 +8257,33 @@ async function saveXlsx(fname, sheets) {
   await api('POST', '/api/open-folder', JSON.stringify({ path: p }));
   toast('Excel готов: ' + p, 'ok', 6000);
 }
+// «Список кухни» (таблица фасовки) файлом: pdf / xlsx / doc (Word открывает HTML-документ как свой)
+async function saveKitchenList(kind, lg) {
+  const D = S.pd, name = `Список кухни_${fmt(D)}${lg === 'ru' ? '' : '_' + lg}`;
+  if (lg !== 'ru') await ensureAlTr(lg, packingGroups(D).flatMap(([, l]) => l).map(r => r.o.allergen));
+  if (kind === 'xlsx') return saveXlsx(name, [sheetPacking(D, lg), sheetPackingSummary(D, lg)]);
+  const h = translateHtml(await trFreeHtml(packingPrintHtml(D), lg), lg);
+  if (kind === 'pdf') {
+    if (window.EHAndroid) { // телефон и сайт-версия: PDF делает окно печати системы
+      printIntoFrame(h, PRINT_BASE_CSS + PACK_PRINT_CSS, false, '', name);
+      toast('В окне печати выберите «Сохранить как PDF» — файл можно отправить', 'ok', 9000);
+      return;
+    }
+    const r = await api('POST', '/api/pdf', JSON.stringify({ folder: 'PDF для отправки', files: [{ name, html: h }], css: PRINT_BASE_CSS + PACK_PRINT_CSS }));
+    toast(`PDF готов: «${r.paths[0].split(/[\\/]/).pop()}» — открыта папка`, 'ok', 7000);
+    return;
+  }
+  const doc = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>${esc(name)}</title>
+    <style>${PACK_PRINT_CSS} body { font-family: Calibri, Arial, sans-serif; } .x-t, .x-sum { border-collapse: collapse; } .x-t td, .x-t th, .x-sum td, .x-sum th { border: 1px solid #999; padding: 2px 4px; }</style></head><body>${h}</body></html>`;
+  if (window.EHAndroid) {
+    const how = await deliverFile(name + '.doc', new Blob(['\ufeff' + doc], { type: 'application/msword' }));
+    if (how !== 'cancel') toast('Word готов: ' + name, 'ok', 5000);
+    return;
+  }
+  const p = await exportFile('doc', name, { html: doc });
+  await api('POST', '/api/open-folder', JSON.stringify({ path: p }));
+  toast('Word готов: ' + p, 'ok', 6000);
+}
 async function exportFile(kind, filename, payload) {
   const r = await api('POST', '/api/export', JSON.stringify({ kind, filename, ...payload }));
   return r.path;
@@ -8655,6 +8707,21 @@ const ACT = {
       await saveXlsx(`Фасовка_${fmt(D)}${lg === 'ru' ? '' : '_' + lg}`, [sheetPacking(D, lg), sheetPackingSummary(D, lg)]);
     } catch (e) { toast('Ошибка: ' + e.message, 'bad'); }
   },
+  kitchenList: () => openModal({
+    title: `Список кухни на ${fmtLong(S.pd)}`,
+    body: `<div class="kv"><b>Язык</b><span><select class="input" name="klang" style="padding:3px 8px">${Object.entries(LANGS).map(([k, l]) => `<option value="${k}" ${(lsGet('eh_plang') || 'ru') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></span></div>
+      <div class="muted small mt">Та же таблица, что в «Печать» фасовки. Выберите, каким файлом сохранить:</div>
+      <div class="row mt" style="gap:10px"><button class="btn btn-green" data-m="pdf">PDF</button><button class="btn btn-green" data-m="xlsx">Excel</button><button class="btn btn-green" data-m="doc">Word</button></div>`,
+    foot: '<button class="btn" data-act="closeModal">Отмена</button>',
+    onMount(root) {
+      $$('[data-m]', root).forEach(b => b.addEventListener('click', async () => {
+        const lg = root.querySelector('[name="klang"]').value;
+        lsSet('eh_plang', lg);
+        closeModal();
+        try { await saveKitchenList(b.dataset.m, lg); } catch (e) { toast('Ошибка: ' + e.message, 'bad', 8000); }
+      }));
+    },
+  }),
   exportBoth: () => doHandoff(['json', 'xlsx']),
   exportJson: () => doHandoff(['json']),
   exportXlsx: () => doHandoff(['xlsx']),
@@ -9753,7 +9820,7 @@ const archiveMonths = () => Math.max(1, parseInt(db.settings.archiveMonths, 10) 
 
 const VIEWS = {
   clients: viewClients, delivery: viewDelivery, packing: viewPacking, ending: viewEnding,
-  stats: viewStats, menu: viewMenu, menus: viewMenus, finance: viewFinance, salary: viewSalary, admin: viewAdmin, save: viewCloud, handoff: viewCloud, cloud: viewCloud, mine: viewMine, journal: viewJournal, incident: viewIncident, manager: viewManager,
+  stats: viewStats, menu: viewMenu, menus: viewMenus, finance: viewFinance, salary: viewSalary, admin: viewAdmin, hub: viewHub, save: viewCloud, handoff: viewCloud, cloud: viewCloud, mine: viewMine, journal: viewJournal, incident: viewIncident, manager: viewManager,
 };
 function render() {
   if (!canView(S.view)) S.view = firstView();
@@ -9761,6 +9828,8 @@ function render() {
   if (S.view === 'menus') fitMx();
   if (S.view === 'handoff' || S.view === 'save') startAsif();
   $$('[data-nav]').forEach(a => a.classList.toggle('active', (a.dataset.nav === S.view || (['save', 'handoff'].includes(S.view) && a.dataset.nav === 'cloud')) && a.tagName === 'A' && !a.classList.contains('logo')));
+  const hn = $('#nav [data-nav="hub"]');
+  if (hn) hn.hidden = !canView('hub'); // облако подключили позже, чем рисовали меню
   renderOperator();
   renderOwner();
   updateBell();
@@ -10270,6 +10339,8 @@ const toastRaw = (msg, cls, ms) => toast(trStr(msg), cls, ms);
   try { S.local = await api('GET', '/api/local'); } catch { S.local = null; }
   S.pinKnown = devPin();
   if (devPin() && pinDue() && !window.__ehPinFresh) await pinGate(); // iPhone: PIN только что ввели для ссылки
+  if (realRole() === 'hub') { hubStart(); return; } // телефон у принтера — вместо программы экран хаба (access.js)
+  setTimeout(hubBattCheck, 30e3); setInterval(hubBattCheck, 10 * 60e3); // «На хабе мало зарядки»
   if (S.local && S.local.operator && !lsGet('eh_operator')) lsSet('eh_operator', S.local.operator);
   if (S.local && S.local.phone) {
     document.body.classList.add('phone');
