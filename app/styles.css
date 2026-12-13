@@ -880,6 +880,12 @@ body.phone .no-phone { display: none !important; }
 body.solo .sidebar { display: none !important; }
 body.solo .page { padding-bottom: 20px; }
 
+/* хаб печати: телефон у принтера — только свой экран; у пульта — меню «Хаб» (access.js viewHub) */
+body.hub-mode .sidebar, body.hub-mode .ro-bar { display: none !important; }
+body.hub-mode .page { margin-left: 0; }
+.hub-ok { color: var(--green-d); font-weight: 600; } .hub-bad { color: var(--red); font-weight: 600; } .hub-run { color: #b07d00; font-weight: 600; }
+body.dark .hub-run { color: #f0c040; }
+
 /* ======================= телефон: всё чуть мельче, таблицы — компактные карточки, листать только вниз ======================= */
 @media screen and (max-width: 760px) {
   body:not(.printdoc) { zoom: .9; }
