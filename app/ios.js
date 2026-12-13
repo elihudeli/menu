@@ -524,6 +524,13 @@
       case 'backups': return { ...status(), backups: await serial(cloudBackups) };
       case 'restore': await serial(() => cloudRestore(String(q.name || ''))); break;
       case 'update': return { ...status(), files: 0 }; // на iPhone программа — сам сайт: новая версия приходит при открытии
+      case 'gh': { // хаб печати: очередь заданий в облаке (только ветки hub и hub-beat) — как hub_allowed в sync.py
+        const m = String(q.method || 'GET').toUpperCase(), p = String(q.path || ''), b = q.body;
+        const g = /^\/git\/(?:(blobs|trees|commits)(\/[0-9a-f]{40})?|refs?\/heads\/hub(?:-beat)?|(refs))$/.exec(p);
+        const okp = g && (g[1] ? m === (g[2] ? 'GET' : 'POST') : g[3] ? m === 'POST' && b && ['refs/heads/hub', 'refs/heads/hub-beat'].includes(b.ref) : ['GET', 'PATCH'].includes(m));
+        if (!okp) throw new Error('Хабу это недоступно: ' + p);
+        try { return { code: 200, r: await req(m, rp(p), b) }; } catch (e) { if (e instanceof GHError) return { code: e.code, msg: e.message }; throw e; }
+      }
       default: throw new Error('На телефоне это недоступно');
     }
     return status();
