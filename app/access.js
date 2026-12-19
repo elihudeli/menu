@@ -5,7 +5,7 @@
 const PERM_GROUPS = [
   ['Разделы программы', [
     ['v.mine', 'Мои доставки (план курьера)'], ['v.clients', 'Клиенты'], ['v.delivery', 'Доставка'], ['v.packing', 'Фасовка'], ['v.ending', 'Продления'], ['v.stats', 'Статистика'],
-    ['v.menu', 'Меню дня'], ['v.menus', 'Меню'], ['v.finance', 'Финансы'], ['v.salary', 'Зарплата'], ['v.incident', 'Неполадки'], ['v.journal', 'Журнал'], ['v.manager', 'Журнал управляющей'], ['v.admin', 'Админ'],
+    ['v.menu', 'Меню дня'], ['v.menus', 'Меню'], ['v.finance', 'Финансы'], ['v.salary', 'Зарплата'], ['v.incident', 'Неполадки'], ['v.journal', 'Журнал'], ['v.manager', 'Журнал управляющей'], ['v.admin', 'Админ'], ['v.hub', 'Хаб печати (очередь, отправка в хаб)'],
   ]],
   ['Что можно менять', [
     ['clients.edit', 'Клиенты и заказы: создавать, менять, замораживать, останавливать, возврат, удалять'],
@@ -34,8 +34,8 @@ const ALL_PERMS = PERM_GROUPS.flatMap(([, l]) => l.map(([k]) => k));
 const FULL_ROLES = ['manager', 'developer']; // меняют всё и раздают доступы
 const ROLE_BASE = {
   om: { name: 'Офис-менеджер', perms: ALL_PERMS.filter(k => !['roles', 'cloud', 'cloud.force', 'installer', 'installer.couriers', 'publish', 'v.manager', 'couriers.assign'].includes(k)) },
-  courier: { name: 'Старший курьер', perms: ['v.delivery', 'clients.address', 'clients.shift', 'couriers', 'couriers.assign', 'couriers.files', 'print', 'couriers.list', 'installer.couriers'], add2: ['couriers.list', 'installer.couriers', 'couriers.assign', 'clients.shift'] },
-  driver: { name: 'Курьер', perms: ['v.mine'] },
+  courier: { name: 'Старший курьер', perms: ['v.delivery', 'clients.address', 'clients.shift', 'couriers', 'couriers.assign', 'couriers.files', 'print', 'couriers.list', 'installer.couriers', 'v.hub'], add2: ['couriers.list', 'installer.couriers', 'couriers.assign', 'clients.shift'] },
+  driver: { name: 'Курьер', perms: ['v.mine', 'v.hub'] },
   manager: { name: 'Управляющая', perms: ALL_PERMS, pinKey: 'mgrPin' },
   developer: { name: 'Разработчик', perms: ALL_PERMS, pinKey: 'devPin' },
   hub: { name: 'Хаб печати', perms: [] }, // телефон у принтера: вместо программы — экран хаба (hubStart)
@@ -63,7 +63,7 @@ const ALWAYS_VIEWS = ['cloud', 'save', 'handoff'];
 // вкладки, скрытые для всех (ПКМ по вкладке слева; вернуть — «Программа у вас»)
 const NO_HIDE = ['hub', 'admin', 'manager', 'cloud', 'save', 'handoff'];
 const hiddenViews = () => ((typeof db !== 'undefined' && db && db.settings && db.settings.hiddenViews) || []).filter(v => !NO_HIDE.includes(v));
-const canView = v => ALWAYS_VIEWS.includes(v) || (v === 'hub' ? hubCanSend() : !hiddenViews().includes(v) && can('v.' + v)); // «Хаб» — у всех, кто в облаке
+const canView = v => ALWAYS_VIEWS.includes(v) || (v === 'hub' ? hubCanSend() && can('v.hub') : !hiddenViews().includes(v) && can('v.' + v)); // «Хаб» — кто в облаке и у кого право «Хаб печати»
 const firstView = () => ['mine', 'clients', 'delivery', 'packing', 'ending', 'menu', 'stats', 'journal', 'incident', 'finance', 'salary', 'admin'].find(canView) || 'cloud';
 
 // какое право нужно для действия (кнопки data-act) и для поля (data-bind)
