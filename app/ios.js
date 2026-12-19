@@ -560,8 +560,9 @@
     return aiStatus();
   }
   let lastAi = 0, aiChain = Promise.resolve();
-  function ai(prompt) { const p = aiChain.then(() => aiCall(prompt)); aiChain = p.catch(() => {}); return p; }
-  async function aiCall(prompt) {
+  function ai(prompt, img) { const p = aiChain.then(() => aiCall(prompt, img)); aiChain = p.catch(() => {}); return p; }
+  async function aiCall(prompt, img) {
+    img = img && img.data && /^image\//.test(img.mime || '') ? img : null; // скриншот для ИИ
     const sec = secrets(), [id, kf, mf, dm, name] = provider(sec), key = String(sec[kf] || '').trim();
     if (!key) throw new Error(`Ключ ИИ (${name}) не указан — впишите его в «Админ» → «ИИ»`);
     const wait = 4200 - (Date.now() - lastAi); // бесплатный тариф Gemini — не чаще раза в 4,2 секунды
@@ -571,15 +572,15 @@
     let url, body, headers = { 'Content-Type': 'application/json' };
     if (id === 'gemini') {
       url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-      body = { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json' } };
+      body = { contents: [{ role: 'user', parts: [{ text: prompt }, ...(img ? [{ inline_data: { mime_type: img.mime, data: img.data } }] : [])] }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json' } };
       headers['x-goog-api-key'] = key;
     } else if (id === 'anthropic') {
       url = 'https://api.anthropic.com/v1/messages';
-      body = { model, max_tokens: 16000, temperature: 0.2, messages: [{ role: 'user', content: prompt }] };
+      body = { model, max_tokens: 16000, temperature: 0.2, messages: [{ role: 'user', content: img ? [{ type: 'image', source: { type: 'base64', media_type: img.mime, data: img.data } }, { type: 'text', text: prompt }] : prompt }] };
       Object.assign(headers, { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' });
     } else {
       url = (sec.aiOpenaiUrl || OPENAI_URL) + '/chat/completions';
-      body = { model, messages: [{ role: 'user', content: prompt }] };
+      body = { model, messages: [{ role: 'user', content: img ? [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: `data:${img.mime};base64,${img.data}` } }] : prompt }] };
       headers.Authorization = 'Bearer ' + key;
     }
     let r;
@@ -618,7 +619,7 @@
       if (path === '/api/bye' || path === '/api/backup') return ok({ ok: true });
       if (path === '/api/ai/status') return ok(aiStatus());
       if (path === '/api/ai/key') return ok(await aiSave(JSON.parse(body || '{}')));
-      if (path === '/api/ai/generate') return ok({ text: await ai(JSON.parse(body || '{}').prompt || '') });
+      if (path === '/api/ai/generate') { const q = JSON.parse(body || '{}'); return ok({ text: await ai(q.prompt || '', q.image) }); }
       if (path === '/api/sync/status') return ok(status());
       if (path === '/api/sync/remote') { const s = await serial(remoteBase); return [200, s == null ? 'null' : s]; }
       if (path.startsWith('/api/sync/')) return ok(await post(path.slice(10), body ? JSON.parse(body) : {}));
