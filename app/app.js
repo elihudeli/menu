@@ -719,7 +719,45 @@ function androidCall(method, url, body, headers) {
     window.EHAndroid.call(id, method, url, body || '', JSON.stringify(headers || {}));
   });
 }
+// долгие действия по кнопке — окно «Подождите»: видно, что программа работает, а не зависла (фоновые запросы его не вызывают)
+const BUSY_API = { '/api/sync/publish': 'Публикую программу', '/api/sync/update': 'Проверяю обновление программы', '/api/sync/restore': 'Возвращаю базу из копии',
+  '/api/restore': 'Возвращаю базу из копии', '/api/sync/backups': 'Загружаю копии из облака', '/api/installer': 'Собираю установщик', '/api/pdf': 'Готовлю PDF',
+  '/api/import': 'Загружаю файл', '/api/menusite': 'Обновляю сайт меню', '/api/sync/config': 'Подключаю облако', '/api/sync/force': 'Забираю программу',
+  '/api/sync/devices': 'Загружаю устройства' };
+let BUSY_N = 0, BUSY_OFF = false, BUSY_TICK = 0;
+function busyStart(label) {
+  if (!BUSY_N++) BUSY_OFF = false;
+  const t = setTimeout(() => { if (!BUSY_OFF) busyShow(label); }, 300); // быстрое — без мигания
+  return () => { clearTimeout(t); if (--BUSY_N <= 0) { BUSY_N = 0; busyHide(); } };
+}
+function busyShow(label) {
+  let el = $('#busy');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'busy'; el.className = 'busy no-print'; el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite');
+    el.addEventListener('click', e => { e.stopPropagation(); busyHide(true); });
+    document.body.append(el);
+  }
+  const t0 = Date.now();
+  el.innerHTML = `<div class="busy-box"><div class="busy-spin" aria-hidden="true"></div><div class="busy-t">${esc(label)}…</div><div class="busy-s">0 с</div>
+    <div class="muted small">Программа работает. Нажмите мышкой куда угодно или любую клавишу — окно скроется, а дело продолжится.</div></div>`;
+  clearInterval(BUSY_TICK);
+  BUSY_TICK = setInterval(() => { const s = $('#busy .busy-s'); if (s) s.textContent = Math.round((Date.now() - t0) / 1000) + ' с'; }, 1000);
+}
+function busyHide(byUser) {
+  const el = $('#busy');
+  if (el) el.remove();
+  clearInterval(BUSY_TICK);
+  if (byUser) BUSY_OFF = true; // до конца этого дела больше не показываем
+}
+document.addEventListener('keydown', e => { if ($('#busy')) { e.preventDefault(); e.stopPropagation(); busyHide(true); } }, true); // Enter не нажмёт кнопку под окном ещё раз
 async function api(method, url, body, headers) {
+  const lab = BUSY_API[url] || (url === '/api/sync/backup' && /"manual"/.test(body || '') ? 'Сохраняю копию базы в облако' : '');
+  if (!lab) return apiCall(method, url, body, headers);
+  const done = busyStart(lab);
+  try { return await apiCall(method, url, body, headers); } finally { done(); }
+}
+async function apiCall(method, url, body, headers) {
   if (window.EHAndroid && method !== 'GET') return androidCall(method, url, body, headers);
   const r = await fetch(url, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(headers || {}) }, body });
   const t = await r.text();
@@ -775,6 +813,9 @@ function audit(text, { sev = 'info', kind = 'other', cid = '', days = 0 } = {}) 
 const SNAP = { db: null, c: new Map(), o: new Map() };
 const SNAP_SKIP = new Set(['updatedAt', 'createdAt', 'ctagsAt']);
 const SNAP_MAX = 30; // в одну запись журнала — не больше 30 карточек (массовые правки — только счётчик)
+const SNAP_CUT = 2000; // длиннее — обрезаем (такое поле «Отменить изменение» не вернёт)
+const snapCut = v => { const s = v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v); return s.length > SNAP_CUT ? s.slice(0, SNAP_CUT) + '…' : s; };
+const snapIsCut = s => s.length === SNAP_CUT + 1 && s.endsWith('…');
 function snapAll() {
   SNAP.db = db; SNAP.c = new Map(db.clients.map(x => [x.id, JSON.stringify(x)])); SNAP.o = new Map(db.orders.map(x => [x.id, JSON.stringify(x)]));
 }
@@ -782,7 +823,7 @@ function snapDiff() {
   if (SNAP.db !== db) { snapAll(); return null; } // база пришла заново (облако, загрузка) — не наша правка
   const out = [];
   let more = 0;
-  const cut = v => { const s = v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v); return s.length > 300 ? s.slice(0, 300) + '…' : s; };
+  const cut = snapCut;
   const scan = (list, map, t) => {
     const seen = new Set();
     for (const x of list) {
@@ -802,7 +843,7 @@ function snapDiff() {
       map.delete(id);
       if (out.length >= SNAP_MAX) { more++; continue; }
       const p = JSON.parse(s);
-      out.push({ t, op: 'del', id, cid: t === 'c' ? id : p.clientId, f: Object.fromEntries(['name', 'phone', 'program', 'start', 'days', 'courier'].filter(k => p[k]).map(k => [k, [cut(p[k]), '']])) });
+      out.push({ t, op: 'del', id, cid: t === 'c' ? id : p.clientId, f: Object.fromEntries(Object.keys(p).filter(k => !SNAP_SKIP.has(k) && p[k] != null && p[k] !== '').map(k => [k, [cut(p[k]), '']])) }); // целиком — «Отменить изменение» вернёт запись
     }
   };
   scan(db.clients, SNAP.c, 'c');
@@ -813,6 +854,8 @@ function addLog(text, type) {
   const ch = snapDiff();
   db.log.push({ at: localIso(), who: operator(), text, ...(type ? { type } : {}), ...(ch ? { ch } : {}) });
   if (db.log.length > 3000) db.log = db.log.slice(-3000);
+  const old = localIso(new Date(Date.now() - 30 * 864e5)); // «До / После» храним 30 дней — база на телефонах не пухнет
+  for (const l of db.log) { if (l.at >= old) break; delete l.ch; }
 }
 function commit(logText) {
   if (logText) addLog(logText);
@@ -7783,9 +7826,9 @@ function logTimeline(entries) {
     ${list.map(l => {
     const ty = logType(l);
     const cid = logCid(l), key = l.at + '|' + l.text.slice(0, 40), open = S.jOpen === key;
-    return `<div class="tl-row tl-${ty}"><span class="tl-time">${l.at.slice(11, 16)}</span>
+    return `<div class="tl-row tl-${ty}"${cid || l.ch ? ` data-act="jMenu" data-k="${esc(key)}" title="Нажмите — ${l.ch ? 'до / после, отменить' : 'открыть клиента'}"` : ''}><span class="tl-time">${l.at.slice(11, 16)}</span>
         <span class="tl-ico" title="${LOG_TYPES[ty][1]}">${LOG_TYPES[ty][0]}</span>
-        <span class="tl-text">${esc(l.text)}${cid || l.ch ? `<span class="tl-acts no-print">${cid ? `<a data-act="jClient" data-id="${esc(cid)}" title="Открыть карточку клиента">→ клиент</a>` : ''}${l.ch ? `<a data-act="jDiff" data-k="${esc(key)}" title="Что конкретно изменилось">${open ? 'скрыть' : 'до / после'}</a>` : ''}</span>` : ''}</span>${l.who ? chip('managers', l.who) : ''}</div>
+        <span class="tl-text">${esc(l.text)}${l.undone ? ' <span class="muted small">· отменено</span>' : ''}</span>${l.who ? chip('managers', l.who) : ''}</div>
       ${open && l.ch ? logDiffHtml(l.ch) : ''}`;
   }).join('')}`).join('');
 }
@@ -7830,13 +7873,13 @@ function diffVal(k, v) {
   return v;
 }
 // у нового заказа не показываем то, что стоит по умолчанию
-const diffBoring = (k, v) => (k === 'persons' && (v === '0' || v === '1')) || (k === 'dayMode' && v === 'week') || (k === 'holidays' && v === 'yes') || (k === 'weekdays' && v === '[1,1,1,1,1,1,1]');
+const diffBoring = (k, v) => v === '[]' || v === '{}' || (k === 'persons' && (v === '0' || v === '1')) || (k === 'dayMode' && v === 'week') || (k === 'holidays' && v === 'yes') || (k === 'weekdays' && v === '[1,1,1,1,1,1,1]');
 function logDiffHtml(ch) {
   const cards = ch.list.map(x => {
     const name = CLIENTS.get(x.cid)?.name || x.f.name?.[1] || x.f.name?.[0] || '';
     const what = x.t === 'c' ? (x.op === 'add' ? 'Новый клиент' : x.op === 'del' ? 'Удалён клиент' : 'Карточка клиента')
       : (x.op === 'add' ? 'Новый заказ' : x.op === 'del' ? 'Удалён заказ' : 'Заказ');
-    const ent = Object.entries(x.f).filter(([k, [b, a]]) => !DIFF_HIDE.has(k) && !(x.op === 'add' && diffBoring(k, a)) && !(x.t === 'c' && x.op === 'add' && k === 'name'));
+    const ent = Object.entries(x.f).filter(([k, [b, a]]) => !DIFF_HIDE.has(k) && !(x.op !== 'edit' && diffBoring(k, x.op === 'add' ? a : b)) && !(x.t === 'c' && x.op !== 'edit' && k === 'name'));
     if (!ent.length && x.op === 'edit') return '';
     const rows = ent.map(([k, [b, a]]) => {
       const no = v => !v || v === '[]' || v === '{}';
@@ -7851,6 +7894,114 @@ function logDiffHtml(ch) {
   }).join('');
   return `<div class="tl-diff">${cards || '<div class="muted small">Видимых изменений в карточках нет.</div>'}${ch.more ? `<div class="muted small">…и ещё ${ch.more} карточек</div>` : ''}
     <div class="muted small"><span class="df-key df-add">добавлено</span> <span class="df-key df-del">убрано</span> <span class="df-key df-mod">изменено</span></div></div>`;
+}
+// меню записи журнала: мышью — щелчок по строке, на телефоне — долгое нажатие
+let J_ROW = null, J_AT = 0, J_PTR = '', J_PRESS = null;
+const jLog = k => db.log.find(x => x.at + '|' + x.text.slice(0, 40) === k);
+function jMenuOpen(row, x, y) {
+  jMenuClose();
+  const l = jLog(row.dataset.k);
+  if (!l) return;
+  const cid = logCid(l), open = row.nextElementSibling && row.nextElementSibling.classList.contains('tl-diff');
+  const items = [
+    cid && `<button data-act="jClient" data-id="${esc(cid)}">Открыть карточку клиента</button>`,
+    l.ch && `<button data-act="jDiff">${open ? 'Скрыть «до / после»' : 'До / после'}</button>`,
+    l.ch && (l.undone ? '<span class="muted small">Изменение уже отменено</span>' : '<button data-act="jUndo">Отменить изменение</button>'),
+  ].filter(Boolean);
+  if (!items.length) return;
+  J_ROW = row; J_AT = Date.now();
+  row.classList.add('tl-sel');
+  const m = document.createElement('div');
+  m.id = 'jMenu'; m.className = 'ctx-menu no-print'; m.innerHTML = items.join('');
+  m.addEventListener('click', e => { if (Date.now() - J_AT < 400) { e.stopPropagation(); e.preventDefault(); } }, true); // палец ещё на экране после долгого нажатия
+  document.body.append(m);
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.max(6, Math.min(x, innerWidth - r.width - 6)) + 'px';
+  m.style.top = Math.max(6, Math.min(y + 10, innerHeight - r.height - 6)) + 'px';
+}
+function jMenuClose() {
+  const m = $('#jMenu');
+  if (m) m.remove();
+  if (J_ROW) J_ROW.classList.remove('tl-sel');
+  J_ROW = null;
+}
+const jPressEnd = () => { if (J_PRESS) { clearTimeout(J_PRESS.t); J_PRESS = null; } };
+document.addEventListener('pointerdown', e => {
+  J_PTR = e.pointerType;
+  jPressEnd();
+  const row = e.pointerType === 'touch' && e.target.closest('.tl-row[data-act="jMenu"]');
+  if (!row) return;
+  const x = e.clientX, y = e.clientY;
+  J_PRESS = { x, y, t: setTimeout(() => { J_PRESS = null; if (navigator.vibrate) navigator.vibrate(15); jMenuOpen(row, x, y); }, 500) };
+}, true);
+document.addEventListener('pointermove', e => { if (J_PRESS && Math.hypot(e.clientX - J_PRESS.x, e.clientY - J_PRESS.y) > 10) jPressEnd(); }, true);
+document.addEventListener('pointerup', jPressEnd, true);
+document.addEventListener('pointercancel', jPressEnd, true);
+document.addEventListener('contextmenu', e => { if (J_PTR === 'touch' && e.target.closest('.tl-row[data-act="jMenu"]')) e.preventDefault(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') jMenuClose(); });
+window.addEventListener('scroll', () => { if (Date.now() - J_AT > 400) jMenuClose(); }, true);
+
+// «Отменить изменение»: вернуть значения из колонки «Было». Поля, которые после этого уже поменяли, не трогаем
+function diffRaw(list, k, s, cur) {
+  const probe = cur != null ? cur : (list.find(r => r[k] != null) || {})[k]; // тип поля — как у этой записи сейчас или у таких же записей
+  if (s === '') return typeof probe === 'string' ? '' : undefined; // было пусто: строка — пустая, остальное — поля не было
+  if (typeof probe === 'string' || (probe == null && !/^[[{]|^(true|false)$/.test(s))) return s;
+  try { return JSON.parse(s); } catch { return s; }
+}
+function undoPlan(l) {
+  const ch = l.ch, bad = [], ops = [];
+  if (!ch) return { bad: ['у записи нет «до / после»'], ops };
+  if (ch.more) return { bad: [`изменение слишком большое (больше ${SNAP_MAX} карточек) — верните базу из копии`], ops };
+  for (const x of ch.list) {
+    const coll = x.t === 'c' ? 'clients' : 'orders', list = db[coll], rec = list.find(r => r.id === x.id);
+    const who = (x.t === 'c' ? 'клиент ' : 'заказ ') + (CLIENTS.get(x.cid)?.name || x.f.name?.[0] || x.f.name?.[1] || '');
+    if (x.op === 'add') {
+      if (!rec) continue; // уже удалили
+      if (x.t === 'c' && db.orders.some(o => o.clientId === x.id && !ch.list.some(y => y.t === 'o' && y.op === 'add' && y.id === o.id))) { bad.push(`${who}: у клиента уже есть другие заказы`); continue; }
+      ops.push(() => deleteRecord(coll, x.id));
+    } else if (x.op === 'del') {
+      if (rec) continue; // уже вернули
+      if (!x.f.id) { bad.push(`${who}: удалён до обновления программы — верните из копии базы`); continue; }
+      if (x.t === 'o' && !db.clients.some(c => c.id === x.cid) && !ch.list.some(y => y.t === 'c' && y.op === 'del' && y.id === x.cid)) { bad.push(`${who}: клиента уже нет`); continue; }
+      if (Object.values(x.f).some(([b]) => snapIsCut(b))) { bad.push(`${who}: слишком длинные поля — верните из копии базы`); continue; }
+      const obj = Object.fromEntries(Object.entries(x.f).map(([k, [b]]) => [k, diffRaw(list, k, b)]));
+      ops.push(() => { touch(obj); db[coll].push(obj); }); // свежая дата — отметка «удалено» на других устройствах его не уберёт
+    } else {
+      if (!rec) { bad.push(`${who}: записи уже нет`); continue; }
+      const set = [];
+      for (const [k, [b, a]] of Object.entries(x.f)) {
+        if (snapCut(rec[k]) !== a) { bad.push(`${who}: «${DIFF_NAMES[k] || k}» уже изменили после`); continue; }
+        if (snapIsCut(b)) { bad.push(`${who}: «${DIFF_NAMES[k] || k}» — слишком длинное значение`); continue; }
+        set.push([k, diffRaw(list, k, b, rec[k])]);
+      }
+      if (set.length) ops.push(() => { for (const [k, v] of set) { if (v === undefined) delete rec[k]; else rec[k] = v; } touch(rec); });
+    }
+  }
+  return { bad, ops };
+}
+function undoAsk(l) {
+  const { bad, ops } = undoPlan(l);
+  if (!ops.length) { toast('Вернуть нечего: ' + (bad.join('; ') || 'всё уже как было'), 'bad', 9000); return; }
+  openModal({
+    title: 'Отменить изменение?',
+    body: `<p><b>${esc(l.text)}</b><br><span class="muted small">${esc(fmtStamp(l.at))}${l.who ? ' · ' + esc(l.who) : ''}</span></p>
+      ${logDiffHtml(l.ch)}
+      ${bad.length ? `<p class="mt"><b>Это не вернётся:</b><br>${bad.map(esc).join('<br>')}</p>` : ''}
+      <p class="muted small mt">Всё вернётся, как было до этого изменения. Отмена тоже попадёт в журнал — её можно отменить так же.</p>`,
+    foot: `<button class="btn" data-act="closeModal">Не надо</button>
+           <button class="btn btn-red" data-m="ok">Отменить изменение</button>`,
+    onMount(root) { $('[data-m="ok"]', root).addEventListener('click', () => { closeModal(); undoApply(l); }); },
+  });
+}
+function undoApply(l) {
+  if (!gate('clients.edit', true)) return;
+  const { bad, ops } = undoPlan(l); // заново: база могла поменяться, пока окно было открыто
+  if (!ops.length) { toast('Вернуть нечего: ' + (bad.join('; ') || 'всё уже как было'), 'bad', 9000); return; }
+  for (const f of ops) f();
+  l.undone = localIso();
+  DELIV = new Map();
+  commit(`Отменено изменение от ${fmtStamp(l.at)}${l.who ? ' (' + l.who + ')' : ''}: ${l.text}`.slice(0, 400));
+  toast(bad.length ? `Отменено, кроме: ${bad.join('; ')}` : 'Изменение отменено', bad.length ? '' : 'ok', 9000);
 }
 const BACKUP_REASON = { hourly: 'автокопия', daily: 'начало дня', manual: 'вручную', before_import: 'перед загрузкой файла',
   before_restore: 'перед восстановлением', before_merge: 'перед объединением курсов' };
@@ -7965,7 +8116,10 @@ function lsGet(k) { try { return localStorage.getItem(k) || ''; } catch { return
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch { /* приватный режим */ } }
 // кто работает — хранится на этом компьютере (база общая для офиса и курьера)
 // имя из установщика главнее — роль и имя закреплены за установленной программой
-const operator = () => opResolve(S.local && S.local.operator) || (window.EHAndroid ? roleName() : lsGet('eh_operator') || db.settings.operator || '');
+// программа установлена для сотрудника (local.operator): другое имя на этом устройстве может выбрать управляющая или разработчик
+const opBound = () => opResolve(S.local && S.local.operator);
+const opCanSwitch = () => !opBound() || FULL_ROLES.includes(realRole());
+const operator = () => (opBound() && opCanSwitch() && lsGet('eh_operator_x')) || opBound() || (window.EHAndroid ? roleName() : lsGet('eh_operator') || db.settings.operator || '');
 // роль закреплена за установленной программой (задаётся установщиком), PIN-кодов нет
 const realRole = () => (S.local && S.local.role) || lsGet('eh_role') || 'om';
 // «👁 Проверить права»: управляющая или разработчик смотрят программу глазами роли или сотрудника (только в этом окне, до «Выйти»)
@@ -8008,13 +8162,16 @@ function askOperator(force) {
       <div class="op-grid">${names.map(n => `<button class="op-btn" data-m="op" data-v="${esc(n)}">${chip('managers', n)}</button>`).join('')}
         ${['Офис-менеджер', 'Старший курьер', 'Управляющая', 'Разработчик'].map(n => `<button class="op-btn" data-m="op" data-v="${n}"><b>${n}</b></button>`).join('')}
 </div>
-      <div class="muted small mt">Роль этой программы — «${esc(roleName())}». Она задаётся при установке.</div>
+      <div class="muted small mt">Роль этой программы — «${esc(roleName())}». Она задаётся при установке.${opBound() ? ` Программа установлена для «${esc(opBound())}»${opCanSwitch() ? ' — другое имя будет только на этом устройстве.' : ' — сменить имя может управляющая или разработчик.'}` : ''}</div>
       <div class="row mt"><input class="input" id="opName" placeholder="или впишите имя" style="flex:1"><button class="btn btn-green" data-m="opSave">Готово</button></div>`,
     onMount(root) {
       const set = (v, _r) => {
         v = String(v || '').trim();
         if (!v) return;
-        lsSet('eh_operator', v);
+        if (opBound()) {
+          if (!opCanSwitch()) { toast(`Программа установлена для «${opBound()}» — сменить имя может управляющая или разработчик`, 'bad', 6000); return; }
+          lsSet('eh_operator_x', v === opBound() ? '' : v);
+        } else lsSet('eh_operator', v);
         closeModal();
         syncHello();
         render();
@@ -9568,13 +9725,16 @@ const ACT = {
   },
   ddToggle: (_d, el) => { const dd = el.closest('.dd'); const open = !dd.classList.contains('open'); $$('.dd.open').forEach(x => x.classList.remove('open')); dd.classList.toggle('open', open); },
   jPeriod: d => { S.jp = d.v; render(); },
-  jDiff: (d, el) => { // раскрыть «До / После» под строкой — и в журнале, и в окне «Что изменилось»
-    const row = el.closest('.tl-row'), nx = row && row.nextElementSibling, l = db.log.find(x => x.at + '|' + x.text.slice(0, 40) === d.k);
-    if (!row || !l || !l.ch) return;
-    if (nx && nx.classList.contains('tl-diff')) { nx.remove(); S.jOpen = ''; el.textContent = 'до / после'; return; }
-    row.insertAdjacentHTML('afterend', logDiffHtml(l.ch)); S.jOpen = d.k; el.textContent = 'скрыть';
+  jMenu: (_d, el, e) => { if (J_PTR !== 'touch') jMenuOpen(el, e.clientX, e.clientY); }, // на телефоне — долгим нажатием (jPress)
+  jDiff: () => { // раскрыть «До / После» под строкой — и в журнале, и в окне «Что изменилось»
+    const row = J_ROW; jMenuClose();
+    const l = row && jLog(row.dataset.k), nx = row && row.nextElementSibling;
+    if (!l || !l.ch) return;
+    if (nx && nx.classList.contains('tl-diff')) { nx.remove(); S.jOpen = ''; return; }
+    row.insertAdjacentHTML('afterend', logDiffHtml(l.ch)); S.jOpen = row.dataset.k;
   },
-  jClient: d => { if (CLIENTS.get(d.id)) openClientModal(d.id); else toast('Этого клиента уже нет в базе', 'bad'); },
+  jUndo: () => { const row = J_ROW; jMenuClose(); const l = row && jLog(row.dataset.k); if (l) undoAsk(l); },
+  jClient: d => { jMenuClose(); if (CLIENTS.get(d.id)) openClientModal(d.id); else toast('Этого клиента уже нет в базе', 'bad'); },
   showTab: d => { db.settings.hiddenViews = hiddenViews().filter(v => v !== d.v); commit(`Вкладка показана: ${TAB_NAMES[d.v] || d.v}`); applyPermsUI(); },
   jType: d => { S.jt = d.v; render(); },
   restoreBackup: d => confirmBox('Восстановить копию', `Вернуть базу к состоянию на <b>${esc(d.at ? fmtStamp(d.at) : d.v)}</b>?<br><br>
@@ -10045,6 +10205,7 @@ document.addEventListener('contextmenu', e => {
 });
 document.addEventListener('click', e => {
   if (!e.target.closest('.dd')) $$('.dd.open').forEach(x => x.classList.remove('open'));
+  if (J_ROW && !e.target.closest('#jMenu') && Date.now() - J_AT > 400) jMenuClose();
   const nav = e.target.closest('[data-nav]');
   if (nav) { e.preventDefault(); while (MODALS.length) closeModal(); go(nav.dataset.nav); return; }
   const el = e.target.closest('[data-act]');
