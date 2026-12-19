@@ -68,6 +68,7 @@ const firstView = () => ['mine', 'clients', 'delivery', 'packing', 'ending', 'me
 
 // какое право нужно для действия (кнопки data-act) и для поля (data-bind)
 const ACT_PERM = {
+  jUndo: 'clients.edit', // журнал: «Отменить изменение»
   newClient: 'clients.edit', newOrder: 'clients.edit', renewOrder: 'clients.edit', editOrder: 'clients.edit',
   findReturners: 'clients.edit', addDays: 'clients.edit', fineDel: 'clients.edit', changeProg: 'clients.edit', transferDays: 'clients.edit', freezeOrder: 'clients.edit',
   // время и смены доставки: кто меняет заказы — может всегда, старший курьер — по праву «clients.shift»
@@ -574,24 +575,11 @@ function showNews(n) {
     goText: 'Понятно', go: (_b, close) => { lsSet(key, n.id); close(); } });
 }
 // устройство заблокировала управляющая — программа закрыта, база и ключи на нём уже стёрты
-// какая база открыта — в заголовке окна и под логотипом: две программы (два офиса) на одном компьютере не перепутать
+// какая база открыта — в заголовке окна: две программы (два офиса) на одном компьютере не перепутать
 function showOffice(org) {
   if (org === S.office || $('#blockedScreen')) return;
   S.office = org;
   document.title = org ? `Ели-Худели · ${org}` : 'Ели-Худели · Офис';
-  const logo = $('.side-logo');
-  if (!logo) return;
-  let el = $('#sideOffice');
-  if (!el) {
-    el = document.createElement('div');
-    el.id = 'sideOffice';
-    el.setAttribute('data-notr', '');
-    el.className = 'muted small';
-    el.style.cssText = 'text-align:center;margin:-4px 0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
-    logo.after(el);
-  }
-  el.textContent = org;
-  el.title = 'Облако (база): ' + org;
 }
 function showBlocked(left = false) {
   if ($('#blockedScreen')) return;
