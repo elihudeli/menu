@@ -894,7 +894,8 @@ body.dark .hub-run { color: #f0c040; }
   body:not(.printdoc) :is(table.t, table.rt):has(td.name):has(td:nth-child(5)) colgroup, body:not(.printdoc) :is(table.t, table.rt):has(td.name):has(td:nth-child(5)) > thead > tr:not(.filters-row) { display: none; }
   body:not(.printdoc) :is(table.t, table.rt):has(td.name):has(td:nth-child(5)) > tbody > tr { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; padding: 8px 10px;
     margin: 0 6px 7px; border: 1px solid #b9c2b0; border-radius: 10px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
-  :where(body:not(.printdoc)) :where(table.t, table.rt):has(td.name):has(td:nth-child(5)) > tbody > tr { background-color: var(--card); }
+  /* фон карточки — самый слабый: цвет статуса клиента (зелёный / жёлтый / серый) его перекрывает. :has() внутри селектора давал ему силу — поэтому всё в :where */
+  :where(body:not(.printdoc) :is(table.t, table.rt):has(td.name):has(td:nth-child(5)) > tbody > tr) { background-color: var(--card); }
   body.dark:not(.printdoc) :is(table.t, table.rt):has(td.name):has(td:nth-child(5)) > tbody > tr { border-color: #4a5463; }
   body:not(.printdoc) :is(table.t, table.rt):has(td.name):has(td:nth-child(5)) > tbody { padding-top: 6px; }
   body:not(.printdoc) .table-wrap, body:not(.printdoc) .report { background: transparent; box-shadow: none; border: 0; }
@@ -1168,7 +1169,32 @@ body.dark .t.dl-t th, body.dark .t.dl-t td { border-color: #59606b; }
 .mx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; align-items: start; }
 .mx-f { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 .mx-it .mc-preview { margin-top: 0; }
-.tl-acts { margin-left: 8px; font-size: 12px; white-space: nowrap; } .tl-acts a { margin-right: 8px; cursor: pointer; }
+/* журнал: щелчок по строке (на телефоне — долгое нажатие) — меню «Открыть клиента / До и после / Отменить изменение» */
+.tl-row[data-act="jMenu"] { cursor: pointer; }
+.tl-row.tl-sel, .tl-row.tl-sel:hover { background: var(--green-l); }
+.ctx-menu { position: fixed; z-index: 90; min-width: 210px; display: flex; flex-direction: column; padding: 5px; background: #fff; border: 1px solid var(--line);
+  border-radius: 10px; box-shadow: 0 8px 26px rgba(0, 0, 0, .18); font-size: 13.5px; }
+.ctx-menu button { background: none; border: 0; text-align: left; padding: 9px 12px; border-radius: 7px; cursor: pointer; }
+.ctx-menu button:hover, .ctx-menu button:focus-visible { background: #f3f6f0; outline: none; }
+.ctx-menu button[data-act="jUndo"] { color: var(--red); }
+.ctx-menu > span { padding: 9px 12px; }
+/* «Подождите…» — долгие действия: публикация, копии базы, установщик, PDF. Щелчок или клавиша — скрыть */
+.busy { position: fixed; inset: 0; z-index: 95; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(20, 22, 18, .35);
+  cursor: pointer; animation: busy-in .2s ease-out; }
+.busy-box { background: #fff; border-radius: 16px; box-shadow: 0 10px 34px rgba(0, 0, 0, .22); padding: 24px 26px; max-width: 330px; text-align: center; }
+.busy-spin { width: 48px; height: 48px; margin: 0 auto 14px; border-radius: 50%; border: 4px solid #e3f0da; border-top-color: var(--green); animation: busy-rot .8s linear infinite; }
+.busy-t { font-weight: 600; font-size: 15px; }
+.busy-s { color: var(--muted); font-size: 13px; margin: 4px 0 10px; font-variant-numeric: tabular-nums; }
+body.dark .busy { background: rgba(0, 0, 0, .55); } body.dark .busy-box { background: #1e222a; } body.dark .busy-spin { border-color: #2a3a30; border-top-color: var(--green); }
+@keyframes busy-rot { to { transform: rotate(360deg); } }
+@keyframes busy-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .busy-spin { animation-duration: 2.4s; } }
+body.dark .ctx-menu { background: #1e222a; border-color: var(--line); }
+body.dark .ctx-menu button:hover, body.dark .ctx-menu button:focus-visible { background: rgba(255, 255, 255, .07); }
+@media (pointer: coarse) {
+  .tl-row[data-act="jMenu"] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .ctx-menu button { padding: 13px 14px; }
+}
 .tl-diff { margin: 2px 0 8px 78px; display: grid; gap: 6px; }
 .df-card { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; } .df-card.df-add { border-left: 4px solid #2e9e5b; } .df-card.df-del { border-left: 4px solid #d64545; } .df-card.df-edit { border-left: 4px solid #e0b000; }
 .df-t { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 12px; } .df-t th, .df-t td { text-align: left; padding: 3px 6px; vertical-align: top; border-bottom: 1px solid var(--line); word-break: break-word; } .df-t th { color: var(--muted); font-weight: 600; } .df-t td:first-child { width: 130px; color: var(--muted); }
