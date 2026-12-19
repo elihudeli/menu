@@ -482,6 +482,7 @@ body.dark .addr-hint { background: #3a3320; }
 .tl-day:first-child { margin-top: 0; }
 .tl-row { display: grid; grid-template-columns: 44px 26px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 5px 4px; border-radius: 6px; }
 .tl-row:hover { background: #f6f8f3; }
+body.dark .tl-row:hover { background: rgba(255, 255, 255, .06); }
 .tl-time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .tl-ico { width: 24px; height: 24px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; background: var(--grey-l); font-size: 12px; }
 .tl-new .tl-ico, .tl-order .tl-ico { background: var(--green-l); color: var(--green-d); }
@@ -1167,3 +1168,11 @@ body.dark .t.dl-t th, body.dark .t.dl-t td { border-color: #59606b; }
 .mx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; align-items: start; }
 .mx-f { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 .mx-it .mc-preview { margin-top: 0; }
+.tl-acts { margin-left: 8px; font-size: 12px; white-space: nowrap; } .tl-acts a { margin-right: 8px; cursor: pointer; }
+.tl-diff { margin: 2px 0 8px 78px; display: grid; gap: 6px; }
+.df-card { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; } .df-card.df-add { border-left: 4px solid #2e9e5b; } .df-card.df-del { border-left: 4px solid #d64545; } .df-card.df-edit { border-left: 4px solid #e0b000; }
+.df-t { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 12px; } .df-t th, .df-t td { text-align: left; padding: 3px 6px; vertical-align: top; border-bottom: 1px solid var(--line); word-break: break-word; } .df-t th { color: var(--muted); font-weight: 600; } .df-t td:first-child { width: 130px; color: var(--muted); }
+.df-add td:not(:first-child), .df-key.df-add { background: #e3f5e9; } .df-del td:not(:first-child), .df-key.df-del { background: #fde4e4; } .df-mod td:not(:first-child), .df-key.df-mod { background: #fff4cc; }
+.df-key { padding: 1px 6px; border-radius: 4px; margin-right: 4px; }
+body.dark .df-add td:not(:first-child), body.dark .df-key.df-add { background: #1e4a2e; } body.dark .df-del td:not(:first-child), body.dark .df-key.df-del { background: #5a2525; } body.dark .df-mod td:not(:first-child), body.dark .df-key.df-mod { background: #5a4a12; }
+@media (max-width: 700px) { .tl-diff { margin-left: 0; } }
