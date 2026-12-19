@@ -1075,7 +1075,8 @@ function clientsHead() {
   <tr class="filters-row"><th></th>
     <th><select class="input ${S.cf.status !== 'active' ? 'on' : ''}" data-bind="cf.status">
       ${[['all', 'Все'], ['active', 'Действующие'], ['frozen', 'Заморожены'], ['idle', 'Не питаются'], ['archive', 'Архив']].map(([v, l]) => `<option value="${v}" ${S.cf.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select></th>
-    <th><input class="input ${S.cf.q ? 'on' : ''}" data-bind="cf.q" placeholder="Поиск: ФИО, адрес, пометки, аллерген…" title="Ищет по ФИО, телефону, адресам, комментарию, пометкам и тегам курьеру, аллергенам и примечаниям заказов, программе, курьеру, ответственному. Несколько слов — в любом порядке." value="${esc(S.cf.q)}"></th>
+    <th><div class="q-wrap"><input class="input ${S.cf.q ? 'on' : ''}" data-bind="cf.q" placeholder="Поиск: ФИО, адрес, пометки, аллерген…" title="Сначала ищет по ФИО: если такое имя есть — показывает только этих клиентов. Если по ФИО никого — ищет по телефону, адресам, комментарию, пометкам и тегам курьеру, аллергенам и примечаниям заказов, программе, курьеру, ответственному. Несколько слов — в любом порядке. Введено полное ФИО — кнопка «Поиск» (или Enter) найдёт похожие имена." value="${esc(S.cf.q)}"
+      onkeydown="if(event.key==='Enter'&&!this.nextElementSibling.hidden){event.preventDefault();this.nextElementSibling.click()}"><button class="btn btn-sm q-like" id="cliLike" data-act="cliLike" title="Найти клиентов с похожим ФИО: с опечатками, латиницей, в другом порядке слов" ${fullName(S.cf.q) ? '' : 'hidden'}>Поиск</button></div></th>
     <th><input class="input ${S.cf.phone ? 'on' : ''}" data-bind="cf.phone" placeholder="цифры" value="${esc(S.cf.phone || '')}" inputmode="numeric"></th>
     <th><span class="fl-l">Программа</span>${sel('program', progs, 'все')}</th>
     <th><span class="fl-l">Время</span>${sel('time', pairs(['утро', 'вечер']), 'все')}</th>
@@ -1127,14 +1128,21 @@ function clientHay(c) {
   }
   return h;
 }
+// введено полное ФИО (два слова и больше, без цифр) — можно искать похожие имена
+const fullName = q => !/\d/.test(q || '') && String(q || '').trim().split(/\s+/).filter(w => w.length >= 2).length >= 2;
+const likeOn = () => !!S.cf.like && S.cf.like === S.cf.q; // «Поиск» похожих ФИО — пока текст в поле тот же
+const wideOn = () => !!S.cf.wide && S.cf.wide === S.cf.q; // «ещё N» — и совпадения не по ФИО
+let CLI_OTHER = 0; // сколько ещё нашлось не по ФИО (аллергены, адреса, пометки), когда ФИО совпало
 function filteredClients() {
   const f = S.cf;
+  if (likeOn()) return findClientsApprox(f.q, 50);
   const q = f.q.trim().toLowerCase().replace(/ё/g, 'е');
   const qd = q.replace(/\D/g, '');
   // окончания не мешают: «кабачок» найдёт и «кабачки», «чиланзар» — и «чиланзаре»
   const qWords = q.split(/\s+/).filter(Boolean).map(w => (w.length >= 6 ? w.slice(0, -2) : w.length === 5 ? w.slice(0, -1) : w));
   const pd = String(f.phone || '').replace(/\D/g, '');
-  const arr = db.clients.filter(c => {
+  const byName = new Set();
+  let arr = db.clients.filter(c => {
     const i = CINFO.get(c.id);
     if (f.status !== 'all' && !q && !pd && cliKey(i) !== f.status) return false; // поиск — по всей базе, не только по выбранному статусу
     const m = i.main;
@@ -1149,9 +1157,13 @@ function filteredClients() {
     if (q) { // несколько слов — в любом порядке и в разных местах карточки
       const phoneHit = qd.length >= 3 && String(c.phone).replace(/\D/g, '').includes(qd);
       if (!phoneHit) { const hay = clientHay(c); if (!qWords.every(w => hay.includes(w))) return false; }
+      const nw = c.name.toLowerCase().replace(/ё/g, 'е').split(/[\s.,()-]+/); // начало слова: «рыба» — «Рыбакова», но не «Сарыбаева»
+      if (phoneHit || qWords.every(w => nw.some(x => x.startsWith(w)))) byName.add(c);
     }
     return true;
   });
+  CLI_OTHER = byName.size && !wideOn() ? arr.length - byName.size : 0;
+  if (CLI_OTHER) arr = arr.filter(c => byName.has(c)); // совпало ФИО — аллергены, адреса и пометки других клиентов только по ссылке «ещё N»
   const endOf = i => (i.cur ? calc(i.cur).end : i.next ? dn(i.next.start) : 0);
   const key = {
     name: c => c.name, program: c => CINFO.get(c.id).main?.program || '', time: c => CINFO.get(c.id).main?.time || '',
@@ -1175,13 +1187,16 @@ function filteredClients() {
 let CLIENTS_SHOWN = [];
 function clientsBody() {
   CLIENTS_SHOWN = filteredClients();
-  if (!CLIENTS_SHOWN.length) return '<tr><td colspan="10" class="empty">Никого не найдено — измените фильтры</td></tr>';
+  if (!CLIENTS_SHOWN.length) return `<tr><td colspan="10" class="empty">${likeOn() ? 'Похожих ФИО не нашлось' : 'Никого не найдено — измените фильтры'}${!likeOn() && fullName(S.cf.q) ? ' · <a data-act="cliLike">найти похожие ФИО</a>' : ''}</td></tr>`;
   return CLIENTS_SHOWN.slice(0, S.cf.limit).map(clientRow).join('');
 }
 function clientsFoot() {
   const n = CLIENTS_SHOWN.length;
   const sel = S.sel.size;
+  if (likeOn()) return `<span>Похожие на «${esc(S.cf.q)}»: <b>${n}</b> · <a data-act="cliLikeOff">обычный поиск</a></span>`;
   return `<span>Найдено: <b>${n}</b>${n > S.cf.limit ? ` · показано ${S.cf.limit}` : ''}</span>
+    ${n && fullName(S.cf.q) ? '<a data-act="cliLike" title="С опечатками, латиницей, в другом порядке слов">найти похожие ФИО</a>' : ''}
+    ${CLI_OTHER ? `<a data-act="cliWide" title="Слово есть в адресе, аллергене, примечании, пометках или у курьера / ответственного">ещё ${CLI_OTHER} — совпадения не по ФИО</a>` : ''}
     ${n > S.cf.limit ? `<button class="btn btn-sm" data-act="more">Показать ещё ${Math.min(300, n - S.cf.limit)}</button>` : ''}
     ${sel ? `<span class="bulk"><b>Выбрано: ${sel}</b>
       <select class="input" id="bulkMan"><option value="">ответственный…</option>${opts(db.lists.managers, '')}</select>
@@ -1227,6 +1242,8 @@ function updateClientsTable() {
   if (!body) return;
   body.innerHTML = clientsBody();
   $('#clientsFoot').innerHTML = clientsFoot();
+  const lb = $('#cliLike');
+  if (lb) { lb.hidden = !fullName(S.cf.q); lb.classList.toggle('btn-green', likeOn()); }
 }
 
 /* ---------------------------------------------------------------- карточка клиента */
@@ -1402,7 +1419,7 @@ function findClientsByName(name, phone) {
 // имя в сообщении и в базе совпадает дословно (порядок слов не важен); иначе в окне «?» — проверить, тот ли клиент
 const sameName = (c, name) => nameTokens(c.name).sort().join(' ') === nameTokens(name).sort().join(' ');
 // точного совпадения нет — похожие по имени (в окне такие помечены «?»): похожесть слов, начало слова, действующие выше
-function findClientsApprox(name) {
+function findClientsApprox(name, n = 6) {
   const q = nameTokens(name);
   if (!q.length) return [];
   const sim = (a, b) => (a === b ? 1 : b.startsWith(a) || a.startsWith(b) ? 0.85 : 1 - lev(a, b) / Math.max(a.length, b.length));
@@ -1411,7 +1428,7 @@ function findClientsApprox(name) {
     const t = nameTokens(c.name);
     const s = t.length ? q.reduce((a, w) => a + Math.max(...t.map(x => sim(w, x))), 0) / q.length : 0;
     return [s + live(c), c];
-  }).filter(x => x[0] >= 0.6).sort((a, b) => b[0] - a[0]).slice(0, 6).map(x => x[1]);
+  }).filter(x => x[0] >= 0.6).sort((a, b) => b[0] - a[0]).slice(0, n).map(x => x[1]);
 }
 const openOrdersOf = cl => (CINFO.get(cl.id)?.orders || []).filter(o => !['done', 'stopped'].includes(orderState(o, TODAY)));
 const lastOrderOf = cl => (CINFO.get(cl.id)?.orders || []).slice().sort((a, b) => calc(b).end - calc(a).end)[0] || null;
@@ -7826,7 +7843,7 @@ function logTimeline(entries) {
     ${list.map(l => {
     const ty = logType(l);
     const cid = logCid(l), key = l.at + '|' + l.text.slice(0, 40), open = S.jOpen === key;
-    return `<div class="tl-row tl-${ty}"${cid || l.ch ? ` data-act="jMenu" data-k="${esc(key)}" title="Нажмите — ${l.ch ? 'до / после, отменить' : 'открыть клиента'}"` : ''}><span class="tl-time">${l.at.slice(11, 16)}</span>
+    return `<div class="tl-row tl-${ty}"${cid || l.ch ? ` data-act="jMenu" data-k="${esc(key)}" title="Нажмите левой или правой кнопкой — ${l.ch ? 'до / после, отменить' : 'открыть клиента'}"` : ''}><span class="tl-time">${l.at.slice(11, 16)}</span>
         <span class="tl-ico" title="${LOG_TYPES[ty][1]}">${LOG_TYPES[ty][0]}</span>
         <span class="tl-text">${esc(l.text)}${l.undone ? ' <span class="muted small">· отменено</span>' : ''}</span>${l.who ? chip('managers', l.who) : ''}</div>
       ${open && l.ch ? logDiffHtml(l.ch) : ''}`;
@@ -7937,7 +7954,12 @@ document.addEventListener('pointerdown', e => {
 document.addEventListener('pointermove', e => { if (J_PRESS && Math.hypot(e.clientX - J_PRESS.x, e.clientY - J_PRESS.y) > 10) jPressEnd(); }, true);
 document.addEventListener('pointerup', jPressEnd, true);
 document.addEventListener('pointercancel', jPressEnd, true);
-document.addEventListener('contextmenu', e => { if (J_PTR === 'touch' && e.target.closest('.tl-row[data-act="jMenu"]')) e.preventDefault(); });
+document.addEventListener('contextmenu', e => {
+  const row = e.target.closest('.tl-row[data-act="jMenu"]');
+  if (!row) { if (J_ROW && !e.target.closest('#jMenu')) jMenuClose(); return; }
+  e.preventDefault();
+  if (J_PTR !== 'touch') jMenuOpen(row, e.clientX, e.clientY); // правая кнопка мыши — то же меню (на телефоне — долгим нажатием)
+});
 document.addEventListener('keydown', e => { if (e.key === 'Escape') jMenuClose(); });
 window.addEventListener('scroll', () => { if (Date.now() - J_AT > 400) jMenuClose(); }, true);
 
@@ -8895,6 +8917,9 @@ const ACT = {
   closeModal: () => userCloseModal(),
   setStatus: d => { S.cf.status = d.v; S.cf.limit = 150; render(); },
   more: () => { S.cf.limit += 300; updateClientsTable(); },
+  cliLike: () => { S.cf.like = S.cf.q; S.cf.limit = 150; updateClientsTable(); },
+  cliLikeOff: () => { S.cf.like = ''; updateClientsTable(); },
+  cliWide: () => { S.cf.wide = S.cf.q; updateClientsTable(); },
   newClient: () => openOrderForm({ newClient: true }),
   openClient: d => openClientModal(d.id),
   newOrder: d => openOrderForm({ clientId: d.id }),
